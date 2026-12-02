@@ -1,16 +1,31 @@
-"""Build offline executable; use available project-local PyInstaller."""
+"""Build the offline desktop application for the host operating system."""
 from pathlib import Path
 import sys
-import shutil
 
-ROOT=Path(__file__).resolve().parent
-for deps in (ROOT/'.build-deps',ROOT.parent/'ktz-practicum/.build-deps'):
-    if deps.exists():sys.path.insert(0,str(deps))
 
-if __name__=='__main__':
+ROOT = Path(__file__).resolve().parent
+NAME = 'LDP-Practicum'
+
+
+def main():
+    for deps in (ROOT / '.build-deps', ROOT.parent / 'ktz-practicum' / '.build-deps'):
+        if deps.is_dir():
+            sys.path.insert(0, str(deps))
+            break
     import PyInstaller.__main__
-    PyInstaller.__main__.run(['--noconfirm','--clean','--onefile','--windowed','--name','LP-Practicum',
-                             '--distpath',str(ROOT/'dist'),'--workpath',str(ROOT/'.build'),
-                             '--specpath',str(ROOT),str(ROOT/'app.py')])
-    shutil.copy2(ROOT/'dist/LP-Practicum.exe',ROOT/'ЛП-Практикум.exe')
-    print('Built:',ROOT/'ЛП-Практикум.exe')
+
+    dist = ROOT / 'dist'
+    work = ROOT / '.build' / sys.platform
+    # A macOS app bundle already contains its runtime; Windows ships one file.
+    mode = '--onedir' if sys.platform == 'darwin' else '--onefile'
+    PyInstaller.__main__.run([
+        '--noconfirm', '--clean', mode, '--windowed', '--name', NAME,
+        '--distpath', str(dist), '--workpath', str(work), '--specpath', str(work),
+        str(ROOT / 'app.py'),
+    ])
+    suffix = {'darwin': '.app', 'win32': '.exe'}.get(sys.platform, '')
+    print('Built:', dist / (NAME + suffix))
+
+
+if __name__ == '__main__':
+    main()

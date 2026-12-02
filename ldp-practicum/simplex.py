@@ -1,5 +1,6 @@
 """Exact two-phase primal simplex, dual simplex and integer Gomory cuts."""
 from fractions import Fraction as Q
+from itertools import chain
 from math import lcm, floor, ceil
 from dataclasses import dataclass
 
@@ -40,12 +41,12 @@ def branch_and_bound(problem,integer_goal,limit):
         elif s=='>':s='>=';b=Q(floor(b)+1)
         data.append((row,b,s))
     root=Problem(problem.c,[d[0] for d in data],[d[1] for d in data],[d[2] for d in data],problem.sense,problem.name,problem.names)
-    stack=[root];best=None;nodes=0
+    stack=[()];best=None;nodes=0
     while stack:
         if nodes>=limit:yield Event('Достигнут лимит узлов ветвления',(),(),(),status='limit');return
-        p=stack.pop();nodes+=1;e=None
+        bounds=stack.pop();nodes+=1;e=None
         try:
-            for e in _solve(p,False,False,limit=2000):pass
+            for e in _solve(root,False,False,limit=2000,extra_constraints=bounds):pass
         except ResourceLimit:yield Event('Лимит точной арифметики в подзадаче',(),(),(),status='limit');return
         if e.status=='infeasible':continue
         if e.status!='optimal':
@@ -54,18 +55,18 @@ def branch_and_bound(problem,integer_goal,limit):
         if best and (e.objective>=best.objective if problem.sense=='min' else e.objective<=best.objective):continue
         j=next((j for j,v in enumerate(e.x) if v.denominator!=1),None)
         if j is None and (not integer_goal or e.objective.denominator==1):best=e;continue
-        coeff=tuple(Q(int(k==j)) for k in range(len(p.c))) if j is not None else p.c
+        coeff=tuple(Q(int(k==j)) for k in range(len(root.c))) if j is not None else root.c
         value=e.x[j] if j is not None else e.objective
         for row,b in [(tuple(-v for v in coeff),Q(-ceil(value))),(coeff,Q(floor(value)))]:
-            stack.append(Problem(p.c,(*p.A,row),(*p.b,b),(*p.signs,'<='),p.sense,p.name,p.names))
+            stack.append((*bounds, (row, b, '<=')))
     if best:
         if not problem.feasible(best.x,True,integer_goal):raise ArithmeticError('План ветвления не прошёл проверку.')
         yield Event('Оптимум доказан ветвями и границами',best.rows,best.basis,best.names,'optimal',best.x,best.objective,nodes)
     else:yield Event('Целочисленные ограничения несовместны',(),(),(),status='infeasible')
 
-def _solve(problem,integer=False,integer_goal=False,limit=2000):
+def _solve(problem,integer=False,integer_goal=False,limit=2000,extra_constraints=()):
     n0=len(problem.c); costs=list(problem.c); data=[]
-    for row,b,s in zip(problem.A,problem.b,problem.signs):
+    for row,b,s in chain(zip(problem.A,problem.b,problem.signs), extra_constraints):
         row=list(row)
         if s in ('<','>') and not integer: raise ValueError('Строгие неравенства для непрерывной задачи не поддерживаются: используйте <= или >=.')
         if integer:
@@ -102,13 +103,13 @@ def _solve(problem,integer=False,integer_goal=False,limit=2000):
         z=[-v for v in c]+[Q(0)]
         for r,j in zip(rows,basis):
             v=z[j]
-            z=[a-v*b for a,b in zip(z,r)]
+            if v: z=[a-v*b for a,b in zip(z,r)]
         return z
     def pivot(i,j,z):
         nonlocal count
         d=rows[i][j];rows[i]=[v/d for v in rows[i]]
         for k in range(len(rows)):
-            if k!=i:
+            if k!=i and rows[k][j]:
                 d=rows[k][j];rows[k]=[a-d*b for a,b in zip(rows[k],rows[i])]
         d=z[j];z[:]=[a-d*b for a,b in zip(z,rows[i])];basis[i]=j;count+=1
         if any(abs(v.numerator).bit_length()>256 or v.denominator.bit_length()>256 for r in rows for v in r):raise ResourceLimit()

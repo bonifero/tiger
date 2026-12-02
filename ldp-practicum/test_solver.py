@@ -7,11 +7,68 @@ from fractions import Fraction as Q
 from model import Problem,number
 from simplex import solve
 from presets import PRESETS
-from formats import save,load
+from formats import save,load,load_task,load_workbench
 
 def result(p,ip=False,goal=False):return list(solve(p,ip,goal,limit=800))[-1]
 
 class SolverTests(unittest.TestCase):
+    def test_manual_truck_branches(self):
+        root = PRESETS[0]
+        self.assertEqual(root.signs, ('<=', '>='))
+        self.assertEqual(root.A[1], (5, 4, 3))
+
+        def branch(parent, row, sign, bound):
+            return Problem(parent.c, (*parent.A, row), (*parent.b, bound),
+                           (*parent.signs, sign), parent.sense)
+
+        left = branch(root, (1, 0, 0), '<=', 33)
+        right = branch(root, (1, 0, 0), '>=', 34)
+        leaf = branch(left, (0, 1, 0), '<=', 33)
+        for p, expected in ((root, Q(200, 3)), (left, Q(267, 4)), (right, 68), (leaf, 67)):
+            with self.subTest(objective=expected):
+                e = result(p)
+                self.assertEqual(e.status, 'optimal')
+                self.assertEqual(e.objective, expected)
+                self.assertTrue(p.feasible(e.x))
+        self.assertEqual(result(leaf).x, (33, 33, 1))
+
+    def test_display_preferences_in_json_and_ini(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for ext in ('.ini', '.json'):
+                for form in ('Дроби', 'Смешанные', 'Десятичные'):
+                    path = Path(folder) / ('задача' + ext)
+                    save(path, PRESETS[0], number_format=form, by_step=True)
+                    self.assertEqual(load_workbench(path)[3:], (form, True))
+                    if ext == '.ini' and form == 'Десятичные':
+                        self.assertIn('frkReal', path.read_text(encoding='utf-8'))
+
+    def test_integer_goal_is_ignored_in_continuous_mode(self):
+        p = Problem(['1/2'], [[1]], [3], ['<='])
+        self.assertEqual(result(p, goal=True).objective, Q(3, 2))
+        self.assertEqual(result(p, ip=True, goal=True).objective, 1)
+
+    def test_branch_bounds_do_not_consume_user_row_limit(self):
+        p = Problem([1], [[1]] * 200, ['5/2'] * 200, ['<='] * 200)
+        events = list(solve(p, integer=True, limit=1))
+        self.assertEqual(events[-1].status, 'limit')
+        self.assertTrue(any('подзадача' in e.title for e in events))
+
+    def test_file_validation_and_legacy_index_round_trip(self):
+        names = ('x1,1', 'x1,2', 'x2,1', 'x2,2')
+        p = Problem([1] * 4, [[1] * 4], ['-2 1/3'], ['>='], variable_names=names)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'задача.ini'
+            save(path, p, True, False)
+            sample = path.read_text(encoding='utf-8')
+            model, integer, goal = load_task(path)
+            self.assertEqual((model.names, model.b, model.signs), (names, p.b, p.signs))
+            self.assertEqual((integer, goal), (True, False))
+            for bad in ('', '[Settings]\ntheme=dark', sample.replace('optMax', 'Max'),
+                        sample.replace('omdCutting', 'oops'), sample.replace('vkdReal', 'oops')):
+                with self.subTest(ini=bad[:25]):
+                    path.write_text(bad, encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        load(path)
     def test_presets(self):
         for p,expected in zip(PRESETS,[67,2905,5500000,165,None,2800,18800]):
             with self.subTest(p=p.name):

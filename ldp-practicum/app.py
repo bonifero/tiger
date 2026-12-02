@@ -1,237 +1,636 @@
-"""ЛП-Практикум: exact LP/IP desktop workbench."""
-import sys
+"""Offline LP and integer programming workbench for laboratory 2."""
+from collections import deque
+from dataclasses import replace
+from math import ceil, floor, prod
+from pathlib import Path
 import queue
+import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import filedialog, font as tkfont, messagebox, ttk
+
+from controls import Button, Card, Combobox, install
+from details import Details, format_number, model_text
+from editor import ModelEditor
+from formats import index_names, load_workbench, save
 from model import Problem, number
-from formats import load, save, settings
 from presets import PRESETS
+from run_history import History, Run, STATUS, change_note, copy_text
 from simplex import solve
 
-BG='#f3f5f9';INK='#17243b';NAVY='#12233c';BLUE='#315fea';FONT='Segoe UI'
+BG, WHITE, INK, MUTED = '#f3f5f9', '#ffffff', '#17243b', '#68768b'
+BLUE, PALE, LINE = '#315fea', '#edf2ff', '#e2e8f1'
+FORMS = ('Дроби', 'Смешанные', 'Десятичные')
+DIRECTIONS = {'Минимум': 'min', 'Максимум': 'max'}
 
-class ScrollArea(tk.Frame):
-    def __init__(self,parent):
-        super().__init__(parent,bg='white')
-        self.canvas=tk.Canvas(self,bg='white',highlightthickness=0)
-        self.inner=tk.Frame(self.canvas,bg='white')
-        self.canvas.create_window(0,0,anchor='nw',window=self.inner)
-        self.canvas.grid(row=0,column=0,sticky='nsew')
-        h=ttk.Scrollbar(self,orient='horizontal',command=self.canvas.xview);h.grid(row=1,column=0,sticky='ew')
-        self.canvas.configure(yscrollcommand=self._vertical,xscrollcommand=h.set)
-        self.v=ttk.Scrollbar(self,orient='vertical',command=self.canvas.yview);self.v.grid(row=0,column=1,sticky='ns')
-        self.inner.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=self.canvas.bbox('all')))
-        self.rowconfigure(0,weight=1);self.columnconfigure(0,weight=1)
-    def _vertical(self,a,b):self.v.set(a,b)
+
+class Calculation:
+    """Only the Tk thread reads or writes widgets. Each launch owns its queue."""
+    def __init__(self, problem, integer, goal, automatic):
+        self.problem, self.integer, self.goal = problem, integer, goal
+        self.queue = queue.Queue(maxsize=4)
+        self.cancel = threading.Event()
+        self.gate = threading.Event()
+        self.auto = threading.Event()
+        if automatic:
+            self.auto.set()
+        self.gate.set()
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def _send(self, item):
+        while not self.cancel.is_set():
+            try:
+                self.queue.put(item, timeout=.1)
+                return
+            except queue.Full:
+                pass
+
+    def _work(self):
+        try:
+            steps = solve(self.problem, self.integer, self.goal)
+            while not self.cancel.is_set():
+                while not self.cancel.is_set():
+                    if self.auto.is_set() or self.gate.wait(.1):
+                        break
+                if self.cancel.is_set():
+                    return
+                self.gate.clear()
+                event = next(steps, None)
+                if event is None:
+                    return
+                self._send(event)
+                if event.status != 'running':
+                    return
+        except Exception as error:
+            self._send(error)
+
+    def stop(self):
+        self.cancel.set()
+        self.gate.set()
+
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__();self.title('ЛП · Практикум');self.geometry('1280x850');self.minsize(1050,720);self.configure(bg=BG)
-        style=ttk.Style(self);style.theme_use('clam');style.configure('.',font=(FONT,11));style.configure('TButton',padding=(12,9))
-        style.configure('Accent.TButton',background=BLUE,foreground='white');style.map('Accent.TButton',background=[('active','#254bc5')])
-        self.dirty=False;self.running=False;self.events=[];self.current_problem=None
-        self.scale=tk.IntVar(value=100);self.decimal=tk.BooleanVar(value=False);self.integer=tk.BooleanVar(value=False);self.integer_goal=tk.BooleanVar(value=False)
-        self.stop_flag=threading.Event();self.gate=threading.Event();self.auto=threading.Event()
-        side=tk.Frame(self,bg=NAVY,width=220);side.pack(side='left',fill='y');side.pack_propagate(False)
-        tk.Label(side,text='ЛП',font=(FONT,32,'bold'),bg=NAVY,fg='white').pack(anchor='w',padx=25,pady=(35,0))
-        tk.Label(side,text='П Р А К Т И К У М',font=(FONT,10),bg=NAVY,fg='#aabbd2').pack(anchor='w',padx=25,pady=(0,35))
-        self.nav=tk.StringVar(value='01   Исходные данные')
-        for title,index in [('01   Исходные данные',0),('02   Модель',1),('03   Решение',2),('04   Результат',3)]:
-            tk.Button(side,text=title,anchor='w',bg=NAVY,fg='white',bd=0,padx=24,pady=15,command=lambda i=index:self.tabs.select(i)).pack(fill='x')
-        tk.Label(side,text='ЛАБОРАТОРНАЯ 2\nСимплекс · Отсечения',bg=NAVY,fg='#aabbd2',justify='left').pack(side='bottom',anchor='w',padx=24,pady=30)
-        main=tk.Frame(self,bg=BG);main.pack(fill='both',expand=True,padx=25,pady=22)
-        top=tk.Frame(main,bg=BG);top.pack(fill='x')
-        tk.Label(top,text='Линейное программирование',font=(FONT,23,'bold'),fg=INK,bg=BG).pack(side='left')
-        ttk.Combobox(top,textvariable=self.scale,values=[50,75,100,125,150],width=5,state='readonly').pack(side='right')
-        tk.Label(top,text='Масштаб, %',bg=BG,fg=INK).pack(side='right',padx=8)
-        self.tabs=ttk.Notebook(main);self.tabs.pack(fill='both',expand=True,pady=18)
-        self.editor=tk.Frame(self.tabs,bg='white');self.model_view=tk.Text(self.tabs,wrap='word',font=(FONT,12),padx=20,pady=20)
-        self.work=tk.Frame(self.tabs,bg='white');self.result=tk.Text(self.tabs,wrap='word',font=(FONT,13),padx=20,pady=20)
-        for widget,title in [(self.editor,'Исходные данные'),(self.model_view,'Модель'),(self.work,'Решение'),(self.result,'Результат')]:self.tabs.add(widget,text=title)
-        tools=tk.Frame(self.editor,bg='white');tools.pack(fill='x',padx=14,pady=14)
-        self.preset=ttk.Combobox(tools,values=[p.name for p in PRESETS],state='readonly',width=36);self.preset.current(0);self.preset.pack(side='left')
-        ttk.Button(tools,text='Выбрать',command=self.choose).pack(side='left',padx=5)
-        ttk.Button(tools,text='Открыть',command=self.open_file).pack(side='left',padx=5)
-        ttk.Button(tools,text='Сохранить',command=self.save_file).pack(side='left')
-        dims=tk.Frame(self.editor,bg='white');dims.pack(fill='x',padx=14)
-        self.n=tk.IntVar(value=3);self.m=tk.IntVar(value=2);self.sense=tk.StringVar(value='min')
-        for title,var in [('Переменных',self.n),('Ограничений',self.m)]:
-            ttk.Label(dims,text=title).pack(side='left',padx=5);ttk.Spinbox(dims,from_=1,to=100,textvariable=var,width=4).pack(side='left')
-        ttk.Combobox(dims,textvariable=self.sense,values=['min','max'],state='readonly',width=5).pack(side='left',padx=8)
-        ttk.Button(dims,text='Новая таблица',command=self.new_table).pack(side='left')
-        ttk.Button(dims,text='Добавить ограничение',command=self.branch).pack(side='left',padx=6)
-        self.gridarea=ScrollArea(self.editor);self.gridarea.pack(fill='both',expand=True,padx=14,pady=12)
-        bottom=tk.Frame(self.editor,bg='white');bottom.pack(fill='x',padx=14,pady=12)
-        ttk.Checkbutton(bottom,text='Целочисленно · отсечения',variable=self.integer).pack(side='left')
-        ttk.Checkbutton(bottom,text='F также целая',variable=self.integer_goal).pack(side='left',padx=8)
-        ttk.Button(bottom,text='Проверить модель',command=self.show_model).pack(side='right')
-        buttons=tk.Frame(self.work,bg='white');buttons.pack(fill='x',padx=14,pady=12)
-        ttk.Button(buttons,text='Следующий шаг',command=self.step).pack(side='left')
-        ttk.Button(buttons,text='Решить полностью',style='Accent.TButton',command=self.run_all).pack(side='left',padx=8)
-        ttk.Button(buttons,text='Остановить',command=self.stop).pack(side='left')
-        ttk.Checkbutton(buttons,text='Десятичный вид',variable=self.decimal,command=self.refresh_table).pack(side='right')
-        self.summary=tk.StringVar(value='Готово к решению');ttk.Label(self.work,textvariable=self.summary,font=(FONT,12,'bold')).pack(fill='x',padx=14,pady=8)
-        self.pages=ttk.Notebook(self.work);self.pages.pack(fill='both',expand=True,padx=14,pady=10)
-        self.table=ScrollArea(self.pages);self.journal=tk.Text(self.pages,font=(FONT,11),wrap='word')
-        self.pages.add(self.table,text='Рабочая таблица');self.pages.add(self.journal,text='Журнал')
-        self.source_view=tk.Text(self.pages,font=(FONT,11),wrap='word',padx=15,pady=15);self.pages.add(self.source_view,text='Исходные данные')
-        self.history=ttk.Combobox(self.work,state='readonly');self.history.pack(fill='x',padx=14,pady=8);self.history.bind('<<ComboboxSelected>>',lambda e:self.refresh_table())
-        self.scale.trace_add('write',lambda *args:self.rescale())
-        self.protocol('WM_DELETE_WINDOW',self.close)
-        self.set_problem(PRESETS[0]);self.poll_id=self.after(40,self.poll)
+        super().__init__()
+        self.title('ЛП · Практикум — Лабораторная работа № 2')
+        self.geometry(f'{min(1340, self.winfo_screenwidth()-40)}x{min(810, self.winfo_screenheight()-80)}')
+        self.minsize(940, 590)
+        self.configure(bg=BG)
+        families = set(tkfont.families(self))
+        self.family = next((f for f in ('Segoe UI', 'SF Pro Text', 'Helvetica Neue', 'Arial') if f in families), 'Arial')
+        self.option_add('*Font', (self.family, 11))
+        self._style()
+        self.runs = []
+        self.source = None     # Snapshot from which this draft was opened or branched.
+        self.answer = None     # Snapshot corresponding exactly to the current editor.
+        self.file_path = None
+        self.job = None
+        self.details = None
+        self.dirty = False
+        self.loading = False
+        self.events = deque()
+        self.event_cells = 0
+        self.log = []
+        self.by_step = False
+        self.page = 'Решение'
+        self.integer = tk.BooleanVar(self)
+        self.integer_goal = tk.BooleanVar(self)
+        self.direction = tk.StringVar(self, 'Минимум')
+        self.form = tk.StringVar(self, FORMS[0])
+        self.zoom = tk.StringVar(self, '100%')
+        self.status = tk.StringVar(self)
+        self.value = tk.StringVar(self, '—')
+        self.result_title = tk.StringVar(self)
+        self.caption = tk.StringVar(self)
+        self._shell()
+        self._solution_page()
+        self.history = History(self.content, self)
+        for var in (self.integer, self.integer_goal, self.direction):
+            var.trace_add('write', self.changed)
+        self.form.trace_add('write', self.refresh_display)
+        self.zoom.trace_add('write', self.refresh_display)
+        self.set_problem(PRESETS[0])
+        self.navigate('Решение')
+        self.poll_id = self.after(30, self.poll)
+        self.protocol('WM_DELETE_WINDOW', self.close)
+        for mod in ('Control', 'Command'):
+            self.bind(f'<{mod}-s>', lambda _: self.save_file())
+            self.bind(f'<{mod}-o>', lambda _: self.open_file())
 
-    def confirm(self):return not (self.dirty or self.running) or messagebox.askyesno('Заменить задачу?','Текущие несохранённые изменения и ход решения будут сброшены.')
-    def set_problem(self,p):
-        self.stop();self.problem=p;self.n.set(len(p.c));self.m.set(len(p.b));self.sense.set(p.sense)
-        self.events=[];self.history['values']=[];self.current_problem=None
-        for area in (self.table.inner,self.gridarea.inner):
-            for child in area.winfo_children():child.destroy()
-        font=(FONT,max(8,int(11*self.scale.get()/100)))
-        self.cells=[]
-        for j,title in enumerate([*p.names,'Знак','Правая часть']):ttk.Label(self.gridarea.inner,text=title,padding=7).grid(row=0,column=j+1)
-        for i,row in enumerate([*p.A,p.c]):
-            ttk.Label(self.gridarea.inner,text=f'Ограничение {i+1}' if i<len(p.b) else 'F',padding=6).grid(row=i+1,column=0)
-            values=[*row,p.signs[i],p.b[i]] if i<len(p.b) else list(row)
-            entries=[]
-            for j,value in enumerate(values):
-                var=tk.StringVar(value=str(value));var.trace_add('write',self.mark_dirty)
-                widget=ttk.Combobox(self.gridarea.inner,textvariable=var,values=['<=','=','>=','<','>'],width=6,state='readonly') if j==len(p.c) else ttk.Entry(self.gridarea.inner,textvariable=var,width=12,font=font)
-                widget.grid(row=i+1,column=j+1,padx=2,pady=3);entries.append(var)
-            self.cells.append(entries)
-        self.dirty=False;self.summary.set('Готово к решению');self.text(self.result,'Решение ещё не запускалось.');self.text(self.model_view,'Нажмите «Проверить модель».');self.text(self.journal,'')
-    def mark_dirty(self,*args):self.dirty=True
+    def _style(self):
+        style = ttk.Style(self)
+        style.theme_use('clam')
+        style.configure('.', font=(self.family, 11), background=BG, foreground=INK, bordercolor=LINE)
+        style.configure('TCheckbutton', background=WHITE, foreground=INK, focuscolor=BLUE)
+        style.map('TCheckbutton', background=[('active', PALE)], foreground=[('disabled', MUTED)])
+        style.configure('Treeview', background=WHITE, fieldbackground=WHITE, foreground=INK, rowheight=31, borderwidth=0)
+        style.map('Treeview', background=[('selected', '#dce8ff')], foreground=[('selected', INK)])
+        style.configure('Treeview.Heading', background=BG, foreground=MUTED, relief='flat', padding=5)
+        install(self, self.family, 11)
+
+    def label(self, parent, text='', *, size=11, bold=False, color=INK, **options):
+        return tk.Label(parent, text=text, bg=parent['bg'], fg=color, bd=0,
+                        font=(self.family, size, 'bold' if bold else 'normal'), **options)
+
+    def _shell(self):
+        header = tk.Frame(self, bg=WHITE, padx=22, pady=12)
+        header.pack(fill='x')
+        icon = tk.Canvas(header, width=30, height=30, bg=WHITE, highlightthickness=0)
+        icon.pack(side='left', padx=(0, 9))
+        icon.create_polygon(5, 23, 5, 13, 16, 5, 24, 9, 18, 23, fill='#c9d9ff', outline=BLUE, width=2)
+        icon.create_line(3, 3, 3, 26, 28, 26, fill=INK, width=2)
+        self.label(header, 'ЛП · Практикум', size=15, bold=True).pack(side='left', padx=(0, 22))
+        self.nav = {}
+        for name in ('Решение', 'История'):
+            button = Button(header, text=name, command=lambda n=name: self.navigate(n), style='Breadcrumb.TButton')
+            button.pack(side='left', padx=2)
+            self.nav[name] = button
+        Combobox(header, textvariable=self.zoom, values=('50%', '75%', '100%', '125%', '150%'), width=5, state='readonly').pack(side='right')
+        self.label(header, 'Масштаб таблиц', size=10, color=MUTED).pack(side='right', padx=8)
+        tk.Frame(self, bg=LINE, height=1).pack(fill='x')
+        self.footer = tk.Frame(self, bg=WHITE, padx=20, pady=10)
+        self.footer.pack(side='bottom', fill='x')
+        self.label(self.footer, textvariable=self.status, color=MUTED, anchor='w', wraplength=410).pack(side='left', fill='x', expand=True)
+        self.actions = tk.Frame(self.footer, bg=WHITE)
+        self.actions.pack(side='right')
+        Button(self.actions, text='Подробности', command=self.show_details).pack(side='left', padx=3)
+        self.step_button = Button(self.actions, text='Следующий шаг', command=self.step)
+        self.step_button.pack(side='left', padx=3)
+        self.stop_button = Button(self.actions, text='Остановить', command=self.stop)
+        self.stop_button.pack(side='left', padx=3)
+        self.solve_button = Button(self.actions, text='Решить', command=self.run_all, style='Primary.TButton')
+        self.solve_button.pack(side='left', padx=3)
+        self.content = tk.Frame(self, bg=BG, padx=18, pady=14)
+        self.content.pack(fill='both', expand=True)
+
+    def _solution_page(self):
+        self.work = tk.Frame(self.content, bg=BG)
+        self.label(self.work, 'Лабораторная работа № 2', size=10, color=MUTED).pack(anchor='w')
+        self.label(self.work, 'Линейное программирование', size=23, bold=True).pack(anchor='w', pady=(1, 10))
+        tools = tk.Frame(self.work, bg=BG)
+        tools.pack(fill='x', pady=(0, 12))
+        self.preset = Combobox(tools, state='readonly', values=tuple(p.name for p in PRESETS), width=34)
+        self.preset.pack(side='left', padx=(0, 8))
+        self.preset.bind('<<ComboboxSelected>>', self.choose)
+        self.file_menu = ttk.Menubutton(tools, text='Файл ▾', style='TButton', direction='below')
+        menu = tk.Menu(self.file_menu, tearoff=False)
+        for label, fn in [('Новая задача…', self.new_problem), ('Открыть…', self.open_file), ('Сохранить', self.save_file),
+                          ('Сохранить как…', lambda: self.save_file(True)), ('Очистить коэффициенты…', self.clear_values),
+                          ('Индексы переменных…', self.indices_dialog)]:
+            menu.add_command(label=label, command=fn)
+        self.file_menu.configure(menu=menu)
+        self.file_menu.pack(side='left')
+        self.label(tools, textvariable=self.caption, size=10, color=MUTED).pack(side='right')
+        grid = tk.Frame(self.work, bg=BG)
+        grid.pack(fill='both', expand=True)
+        grid.columnconfigure(0, weight=2, uniform='workspace')
+        grid.columnconfigure(1, weight=1, uniform='workspace')
+        grid.rowconfigure(0, weight=1)
+        model_card = Card(grid)
+        model_card.grid(row=0, column=0, sticky='nsew', padx=(0, 6))
+        left = tk.Frame(model_card, bg=WHITE)
+        left.pack(fill='both', expand=True, padx=14, pady=14)
+        self.label(left, 'Модель', size=15, bold=True).pack(anchor='w', pady=(0, 10))
+        self.editor = ModelEditor(left, self.changed)
+        settings = tk.Frame(left, bg=WHITE)
+        self.label(settings, 'Направление оптимизации', size=10, color=MUTED).pack(side='left', padx=(0, 8))
+        self.direction_box = Combobox(settings, textvariable=self.direction, values=tuple(DIRECTIONS), width=11, state='readonly')
+        self.direction_box.pack(side='left')
+        flags = tk.Frame(left, bg=WHITE)
+        flags.pack(side='bottom', fill='x', pady=(6, 0))
+        settings.pack(side='bottom', fill='x', pady=(8, 0))
+        self.editor.pack(fill='both', expand=True)
+        self.ip_button = ttk.Checkbutton(flags, text='Целые переменные', variable=self.integer)
+        self.ip_button.pack(side='left')
+        self.goal_button = ttk.Checkbutton(flags, text='Целая функция F', variable=self.integer_goal)
+        self.goal_button.pack(side='left', padx=12)
+        card = Card(grid)
+        card.grid(row=0, column=1, sticky='nsew', padx=(6, 0))
+        right = tk.Frame(card, bg=WHITE)
+        right.pack(fill='both', expand=True, padx=14, pady=14)
+        self.label(right, 'Результат', size=15, bold=True).pack(anchor='w')
+        self.label(right, textvariable=self.result_title, size=10, color=MUTED,
+                   wraplength=215, justify='left').pack(anchor='w', pady=(2, 8))
+        metric = tk.Frame(right, bg=PALE, padx=12, pady=6)
+        metric.pack(fill='x', pady=(0, 8))
+        self.label(metric, 'Целевая функция F', size=10, color=MUTED).pack(anchor='w')
+        self.metric = self.label(metric, textvariable=self.value, size=21, bold=True, color=BLUE, anchor='w')
+        self.metric.pack(fill='x')
+        self.metric.bind('<Double-1>', lambda _: copy_text(self, self.value.get()))
+        form_row = tk.Frame(right, bg=WHITE)
+        form_row.pack(fill='x', pady=(0, 6))
+        self.label(form_row, 'Числа', size=10, color=MUTED).pack(side='left', padx=(0, 8))
+        Combobox(form_row, textvariable=self.form, values=FORMS, state='readonly', width=12).pack(side='left')
+        table_box = tk.Frame(right, bg=WHITE)
+        self.plan = ttk.Treeview(table_box, columns=('x', 'value'), show='headings', height=3, style='Plan.Treeview')
+        for col, label in [('x', 'Имя'), ('value', 'Значение')]:
+            self.plan.heading(col, text=label, anchor='w')
+            self.plan.column(col, width=85, minwidth=45, anchor='w')
+        sy = ttk.Scrollbar(table_box, command=self.plan.yview)
+        sy.pack(side='right', fill='y')
+        self.plan.configure(yscrollcommand=sy.set)
+        self.plan.pack(fill='both', expand=True)
+        for shortcut in ('<Control-c>', '<Command-c>'):
+            self.plan.bind(shortcut, self.copy_plan)
+        row = tk.Frame(right, bg=WHITE)
+        row.pack(side='bottom', fill='x', pady=(6, 0))
+        table_box.pack(fill='both', expand=True)
+        self.branch_button = Button(row, width=0, text='Создать ветвь', command=lambda: self.branch_dialog(self.answer))
+        self.branch_button.pack(side='left')
+        self.copy_button = Button(row, width=0, text='Копировать', command=self.copy_report)
+        self.copy_button.pack(side='left', padx=(5, 0))
+
+    @property
+    def running(self):
+        return self.job is not None
+
+    def fmt(self, v):
+        return '—' if v is None else format_number(v, self.form.get())
+
     def read_problem(self):
-        n=len(self.problem.c);m=len(self.problem.b)
-        return Problem([v.get() for v in self.cells[m]],[[v.get() for v in row[:n]] for row in self.cells[:m]],[r[n+1].get() for r in self.cells[:m]],[r[n].get() for r in self.cells[:m]],self.sense.get(),self.problem.name,self.problem.names)
-    def choose(self):
-        if self.confirm():self.set_problem(PRESETS[self.preset.current()]);self.tabs.select(0)
-    def new_table(self):
+        return self.editor.get_problem(self.problem.name, DIRECTIONS[self.direction.get()])
+
+    def navigate(self, page):
+        self.page = page
+        self.work.pack_forget()
+        self.history.pack_forget()
+        for name, button in self.nav.items():
+            button.state(['selected' if name == page else '!selected'])
+        if page == 'Решение':
+            self.work.pack(fill='both', expand=True)
+            self.actions.pack(side='right')
+        else:
+            self.actions.pack_forget()
+            self.history.pack(fill='both', expand=True)
+            self.history.refresh()
+
+    def _lock_controls(self):
+        self.editor.set_enabled(not self.running)
+        for w in (self.preset, self.direction_box):
+            w.configure(state='disabled' if self.running else 'readonly')
+        for w in (self.ip_button, self.file_menu):
+            w.state(['disabled' if self.running else '!disabled'])
+        self.goal_button.state(['disabled' if self.running or not self.integer.get() else '!disabled'])
+        self.stop_button.state(['!disabled' if self.running else 'disabled'])
+
+    def _reset_steps(self):
+        self.events.clear()
+        self.event_cells = 0
+        self.log = []
+
+    def set_problem(self, problem, integer=False, goal=False, *, source=None, answer=None, path=None):
+        self.loading = True
         try:
-            n=self.n.get();m=self.m.get()
-            if not 1<=n<=100 or not 1<=m<=200:raise ValueError('Допустимо 1–100 переменных и 1–200 ограничений.')
-            p=Problem([0]*n,[[0]*n for _ in range(m)],[0]*m,['<=']*m,self.sense.get())
-            if self.confirm():self.set_problem(p)
-        except Exception as e:messagebox.showerror('Ошибка ввода',str(e))
-    def branch(self):
-        try:
-            p=self.read_problem()
-            if not self.confirm():return
-            p=Problem(p.c,(*p.A,(0,)*len(p.c)),(*p.b,0),(*p.signs,'<='),p.sense,p.name+' · подзадача',p.names)
-            self.set_problem(p);self.dirty=True;self.tabs.select(0)
-        except Exception as e:messagebox.showerror('Ошибка',str(e))
+            self.problem = problem
+            self.source, self.answer, self.file_path = source, answer, path
+            self.integer.set(integer)
+            self.integer_goal.set(goal)
+            self.direction.set('Минимум' if problem.sense == 'min' else 'Максимум')
+            self.preset.set(problem.name)
+            self.editor.set_problem(problem)
+        finally:
+            self.loading = False
+        self._reset_steps()
+        if answer:
+            self.events.extend(answer.events)
+            self.log = list(answer.log)
+        self.dirty = False
+        self.by_step = False
+        self.status.set('Расчёт открыт из истории' if answer else 'Готово к решению')
+        self._lock_controls()
+        self.refresh_display()
+
+    def changed(self, *_):
+        if self.loading or self.running:
+            return
+        self.dirty = True
+        self.answer = None
+        self._reset_steps()
+        self.status.set('Модель изменена · требуется расчёт')
+        self.goal_button.state(['!disabled' if self.integer.get() else 'disabled'])
+        # An incomplete number is legal while typing. The solver validates on launch.
+        if self.details:
+            if self.details.winfo_exists():
+                self.details.destroy()
+            self.details = None
+        self._show_result()
+
+    def allow_replace(self, *, closing=False):
+        if self.running or (self.dirty and (closing or not self.answer)):
+            if not messagebox.askyesno('Заменить текущую задачу?', 'Прервать расчёт и открыть другую задачу?' if self.running
+                    else 'Заменить текущую модель с несохранёнными изменениями?', parent=self):
+                return False
+        if self.running:
+            self.stop()
+        return True
+
+    def choose(self, _event=None):
+        chosen = self.preset.current()
+        if chosen >= 0 and self.allow_replace():
+            self.set_problem(PRESETS[chosen])
+        else:
+            self.preset.set(self.problem.name)
+
+    def new_problem(self):
+        if self.allow_replace():
+            self.set_problem(Problem([0, 0], [[0, 0]], [0], ['<=']))
+
+    def clear_values(self):
+        if not messagebox.askyesno('Очистить коэффициенты?', 'Обнулить таблицу и целевую функцию?', parent=self):
+            return
+        n = len(self.editor.names)
+        m = len(self.editor.rows) - 1
+        p = Problem([0]*n, [[0]*n for _ in range(m)], [0]*m, ['<=']*m, DIRECTIONS[self.direction.get()],
+                    self.problem.name, tuple(self.editor.names))
+        self.editor.set_problem(p)
+        self.changed()
+
     def open_file(self):
-        path=filedialog.askopenfilename(filetypes=[('Задачи','*.json *.ini'),('Все файлы','*.*')])
-        if not path:return
-        try:
-            p=load(path);ip,goal=settings(path)
-            if self.confirm():self.set_problem(p);self.integer.set(ip);self.integer_goal.set(goal);self.tabs.select(0)
-        except Exception as e:messagebox.showerror('Ошибка файла',str(e))
-    def save_file(self):
-        try:
-            p=self.read_problem();path=filedialog.asksaveasfilename(defaultextension='.json',filetypes=[('JSON','*.json'),('Старый INI','*.ini')])
-            if path:save(path,p,self.integer.get(),self.integer_goal.get());self.dirty=False
-        except Exception as e:messagebox.showerror('Ошибка сохранения',str(e))
-    def show_model(self):
-        try:
-            p=self.read_problem();lines=[p.name,'',f'{p.sense} F = '+self.expression(p.c,p.names),'']
-            lines.extend(f'{self.expression(r,p.names)} {s} {b}' for r,s,b in zip(p.A,p.signs,p.b));lines+=['','Все переменные ≥ 0.','Целочисленные переменные.' if self.integer.get() else 'Непрерывные переменные.']
-            self.text(self.model_view,'\n'.join(lines));self.tabs.select(1)
-        except Exception as e:messagebox.showerror('Ошибка модели',str(e))
-    @staticmethod
-    def expression(row,names):return ' + '.join(f'({v})·{n}' for v,n in zip(row,names) if v) or '0'
-    @staticmethod
-    def text(widget,value):widget.configure(state='normal');widget.delete('1.0','end');widget.insert('end',value);widget.configure(state='disabled')
-    def start(self,automatic):
-        try:p=self.read_problem()
-        except Exception as e:messagebox.showerror('Ошибка ввода',str(e));return False
-        self.stop();self.current_problem=p;self.events=[];self.history['values']=[];self.text(self.journal,'')
-        self.text(self.source_view,p.name+'\n\n'+p.sense+' F = '+self.expression(p.c,p.names)+'\n\n'+'\n'.join(self.expression(r,p.names)+' '+s+' '+str(b) for r,s,b in zip(p.A,p.signs,p.b)))
-        self.messages=queue.Queue(maxsize=4);messages=self.messages;stop=threading.Event();gate=threading.Event();auto=threading.Event()
-        self.stop_flag=stop;self.gate=gate;self.auto=auto;self.running=True
-        self.tabs.tab(0,state='disabled')
-        if automatic:auto.set()
-        gate.set();integer=self.integer.get();goal=self.integer_goal.get()
-        def send(value):
-            while not stop.is_set():
-                try:messages.put(value,timeout=.1);return
-                except queue.Full:pass
-        def worker():
+        if self.running:
+            return
+        path = filedialog.askopenfilename(parent=self, filetypes=[('Задачи', '*.json *.ini'), ('Все файлы', '*.*')])
+        if path:
             try:
-                gen=solve(p,integer,goal)
-                while not stop.is_set():
-                    if not auto.is_set():
-                        if not gate.wait(.1):continue
-                        gate.clear()
-                    try:event=next(gen)
-                    except StopIteration:break
-                    send(event)
-            except Exception as e:send(str(e))
-            finally:send(None)
-        threading.Thread(target=worker,daemon=True).start();self.tabs.select(2);return True
+                p, ip, goal, form, by_step = load_workbench(path)
+                if self.allow_replace():
+                    self.set_problem(p, ip, goal, path=path)
+                    self.form.set(form)
+                    self.by_step = by_step
+                    (self.step_button if by_step else self.solve_button).focus_set()
+            except (OSError, ValueError, KeyError) as err:
+                messagebox.showerror('Ошибка чтения задачи', str(err), parent=self)
+
+    def save_file(self, save_as=False):
+        if self.running:
+            return
+        try:
+            p = self.read_problem()
+            path = None if save_as else self.file_path
+            if not path:
+                path = filedialog.asksaveasfilename(parent=self, defaultextension='.json', initialfile=p.name + '.json',
+                                                    filetypes=[('Модель JSON', '*.json'), ('Задача LDPTechs', '*.ini')])
+            if path:
+                save(path, p, self.integer.get(), self.integer_goal.get(), number_format=self.form.get(), by_step=self.by_step)
+                self.file_path = path
+                self.dirty = False
+                self.status.set('Сохранено · ' + Path(path).name)
+        except (OSError, ValueError) as err:
+            messagebox.showerror('Ошибка сохранения', str(err), parent=self)
+
+    def indices_dialog(self):
+        from tkinter import simpledialog
+        try:
+            p = self.read_problem()
+            raw = simpledialog.askstring('Индексы переменных',
+                    f'Введите от 1 до 3 размерностей через пробел. Их произведение должно равняться {len(p.c)}.',
+                    initialvalue=str(len(p.c)), parent=self)
+            if raw is None:
+                return
+            sizes = tuple(int(s) for s in raw.split())
+            if not 1 <= len(sizes) <= 3 or any(s < 1 for s in sizes):
+                raise ValueError('Укажите от одной до трёх положительных размерностей.')
+            if prod(sizes) != len(p.c):
+                raise ValueError('Произведение размерностей должно совпадать с числом переменных.')
+            self.editor.set_problem(replace(p, variable_names=index_names(sizes)))
+            self.changed()
+        except ValueError as err:
+            messagebox.showerror('Индексы переменных', str(err), parent=self)
+
+    def start(self, automatic):
+        if self.running:
+            return False
+        try:
+            p = self.read_problem()
+        except ValueError as err:
+            messagebox.showerror('Проверьте модель', str(err), parent=self)
+            return False
+        self.answer = None
+        self._reset_steps()
+        self.by_step = not automatic
+        self.job = Calculation(p, self.integer.get(), self.integer_goal.get(), automatic)
+        self._lock_controls()
+        self.navigate('Решение')
+        self.status.set('Выполняется расчёт…')
+        self._show_result()
+        self._update_details()
+        return True
+
     def step(self):
-        if not self.running:self.start(False)
-        else:self.auto.clear();self.gate.set()
+        if self.job:
+            self.by_step = True
+            self.job.auto.clear()
+            self.job.gate.set()
+        else:
+            self.start(False)
+
     def run_all(self):
-        if not self.running:self.start(True)
-        else:self.auto.set();self.gate.set()
-    def stop(self):
-        self.stop_flag.set();self.gate.set()
-        if hasattr(self,'messages'):del self.messages
-        if self.running:self.summary.set('Остановлено пользователем · результат не доказан')
-        self.running=False
-        self.tabs.tab(0,state='normal')
+        if self.job:
+            self.by_step = False
+            self.job.auto.set()
+            self.job.gate.set()
+        else:
+            self.start(True)
+
+    def _record_event(self, e):
+        self.events.append(e)
+        self.event_cells += sum(map(len, e.rows))
+        while len(self.events) > 1 and (len(self.events) > 300 or self.event_cells > 200_000):
+            self.event_cells -= sum(map(len, self.events.popleft().rows))
+        self.log.append(f'{len(self.log)+1}. {e.title} · итерация {e.iteration} · отсечений {e.cuts}'
+                        + (f' · F = {e.objective}' if e.objective is not None else ''))
+
     def poll(self):
-        if hasattr(self,'messages'):
+        updated = False
+        for _ in range(12):
+            if not self.job:
+                break
             try:
-                item=self.messages.get_nowait()
-                if item is None:self.running=False;self.tabs.tab(0,state='normal')
-                elif isinstance(item,str):self.running=False;self.tabs.tab(0,state='normal');self.summary.set('Ошибка вычисления');messagebox.showerror('Ошибка вычисления',item)
-                else:
-                    self.events.append(item)
-                    if len(self.events)>300:self.events.pop(0)
-                    self.history['values']=[f'{i+1}. {e.title}' for i,e in enumerate(self.events)];self.history.current(len(self.events)-1)
-                    self.summary.set(f'{item.title}  ·  итерация {item.iteration}  ·  отсечений {item.cuts}  ·  F = {self.fmt(item.objective)}')
-                    self.journal.configure(state='normal');self.journal.insert('end',self.summary.get()+'\n');self.journal.configure(state='disabled');self.journal.see('end');self.refresh_table()
-                    if item.status!='running':
-                        self.running=False
-                        self.tabs.tab(0,state='normal')
-                        statuses={'optimal':'Оптимальное решение','infeasible':'Нет допустимого решения','unbounded':'Целевая функция не ограничена','limit':'Вычисления остановлены по лимиту','undetermined':'LP-релаксация не ограничена; целочисленный статус не установлен'}
-                        lines=[statuses.get(item.status,item.status)]
-                        if item.status=='optimal':lines += ['',*[f'{n} = {self.fmt(v)}' for n,v in zip(self.current_problem.names,item.x)],'',f'F = {self.fmt(item.objective)}','', 'План проверен по исходным ограничениям.']
-                        else:lines+=['','Оптимальный план не выдан.']
-                        self.text(self.result,'\n'.join(lines))
-            except queue.Empty:pass
-        self.poll_id=self.after(40,self.poll)
+                item = self.job.queue.get_nowait()
+            except queue.Empty:
+                break
+            if isinstance(item, Exception):
+                self.log.append(str(item))
+                self._finish('error')
+                break
+            self._record_event(item)
+            updated = True
+            if item.status != 'running':
+                self._finish(item.status, item)
+                break
+            self.status.set(item.title)
+        if updated and self.job:
+            self._update_details()
+        self.poll_id = self.after(30, self.poll)
+
+    def _finish(self, status, event=None):
+        job, self.job = self.job, None
+        job.stop()
+        is_optimal = status == 'optimal' and event is not None
+        run = Run(len(self.runs), self.source.id if self.source else None, job.problem, job.integer,
+                  job.goal, status, change_note(self.source, job.problem, job.integer, job.goal),
+                  event.x if is_optimal else (), event.objective if is_optimal else None,
+                  tuple(self.events), tuple(self.log))
+        self.runs.append(run)
+        self.source = self.answer = run
+        self.status.set(self.log[-1] if status == 'error' else f'G{run.id} · {STATUS[status]}')
+        self._lock_controls()
+        self._show_result()
+        self._update_details()
+        if self.page == 'История':
+            self.history.refresh(run.id)
+
+    def stop(self):
+        if self.job:
+            self.log.append('Расчёт остановлен пользователем.')
+            self._finish('stopped')
+
+    def restore(self, run):
+        if self.allow_replace():
+            self.set_problem(run.problem, run.integer, run.goal, source=run, answer=run)
+            self.navigate('Решение')
+
+    def branch_dialog(self, run):
+        if not run or self.running:
+            return
+        if len(run.problem.b) >= 200:
+            messagebox.showinfo('Предел размерности', 'Редактор поддерживает до 200 ограничений.', parent=self)
+            return
+        if self.page == 'История' and self.dirty and self.answer is not run and not self.allow_replace():
+            return
+        dlg = tk.Toplevel(self, bg=WHITE)
+        dlg.title(f'Новая ветвь от G{run.id}')
+        dlg.transient(self)
+        panel = tk.Frame(dlg, bg=WHITE, padx=18, pady=16)
+        panel.pack(fill='both', expand=True)
+        self.label(panel, f'Дополнительное ограничение · G{run.id}', size=14, bold=True).pack(anchor='w', pady=(0, 12))
+        row = tk.Frame(panel, bg=WHITE)
+        row.pack(fill='x')
+        var = Combobox(row, state='readonly', values=run.problem.names, width=10)
+        var.pack(side='left')
+        op = Combobox(row, state='readonly', values=('≤', '≥'), width=3)
+        op.pack(side='left', padx=6)
+        op.current(0)
+        rhs = tk.StringVar(dlg)
+        ttk.Entry(row, textvariable=rhs, width=12).pack(side='left')
+        var.current(next((i for i, v in enumerate(run.x) if v.denominator != 1), 0))
+
+        def suggest(*_):
+            if run.x:
+                value = run.x[var.current()]
+                rhs.set(floor(value) if op.current() == 0 else ceil(value))
+            else:
+                rhs.set('0')
+
+        def apply(*_):
+            try:
+                self.make_branch(run, var.current(), '<=' if op.current() == 0 else '>=', number(rhs.get()))
+            except ValueError as err:
+                messagebox.showerror('Проверьте границу', str(err), parent=dlg)
+                return
+            dlg.destroy()
+
+        var.bind('<<ComboboxSelected>>', suggest)
+        op.bind('<<ComboboxSelected>>', suggest)
+        suggest()
+        actions = tk.Frame(panel, bg=WHITE)
+        actions.pack(fill='x', pady=(14, 0))
+        Button(actions, text='Создать ветвь', style='Primary.TButton', command=apply).pack(side='right')
+        Button(actions, text='Отмена', command=dlg.destroy).pack(side='right', padx=6)
+        dlg.bind('<Escape>', lambda _: dlg.destroy())
+        dlg.bind('<Return>', apply)
+        dlg.grab_set()
+        var.focus_set()
+
+    def make_branch(self, run, var, sign, bound):
+        p = run.problem
+        row = tuple(int(i == var) for i in range(len(p.c)))
+        child = replace(p, A=(*p.A, row), signs=(*p.signs, sign), b=(*p.b, bound))
+        self.set_problem(child, run.integer, run.goal, source=run)
+        self.dirty = True
+        self.status.set(f'Добавлено ограничение {p.names[var]} {"≤" if sign == "<=" else "≥"} {bound}')
+        self.navigate('Решение')
+
+    def _show_result(self):
+        run = self.answer
+        self.caption.set(f'Расчёт G{run.id}' if run else (f'Ветвь от G{self.source.id}' if self.source else 'Исходная задача'))
+        self.value.set(self.fmt(run.objective if run else None))
+        if run and run.status == 'optimal':
+            self.result_title.set('Оптимум · ' + ('целый план' if run.integral else 'дробный план'))
+        else:
+            self.result_title.set(STATUS[run.status] if run else ('Вычисление…' if self.running else 'Ожидает расчёта'))
+        self.plan.delete(*self.plan.get_children())
+        for i, name in enumerate(self.editor.names):
+            self.plan.insert('', 'end', values=(name, self.fmt(run.x[i]) if run and run.x else '—'))
+        self.branch_button.state(['!disabled' if run else 'disabled'])
+        self.copy_button.state(['disabled' if self.running else '!disabled'])
+
+    def copy_plan(self, _event=None):
+        selection = self.plan.selection()
+        if selection:
+            copy_text(self, '\n'.join(' = '.join(map(str, self.plan.item(i, 'values'))) for i in selection))
+        else:
+            self.copy_report()
+        return 'break'
+
+    def copy_report(self):
+        try:
+            report = self.answer.report(self.form.get()) if self.answer else model_text(self.read_problem(), self.integer.get(), self.integer_goal.get())
+            copy_text(self, report)
+            self.status.set('Скопировано в буфер обмена')
+        except ValueError as err:
+            messagebox.showerror('Проверьте модель', str(err), parent=self)
+
+    def refresh_display(self, *_):
+        scale = int(self.zoom.get().strip('%'))
+        self.editor.set_scale(scale)
+        self.history.set_scale(scale)
+        style = ttk.Style(self)
+        size = max(6, round(11 * scale / 100))
+        style.configure('Plan.Treeview', rowheight=max(16, round(31 * scale / 100)), font=(self.family, size))
+        style.configure('Plan.Treeview.Heading', font=(self.family, size, 'bold'))
+        self._show_result()
+        self._update_details()
+        if self.page == 'История':
+            self.history.refresh()
+
+    def _update_details(self):
+        if self.details and self.details.winfo_exists():
+            p = self.job.problem if self.job else self.answer.problem if self.answer else self.read_problem()
+            self.details.display(p, self.integer.get(), self.integer_goal.get(), tuple(self.events), self.log,
+                                 self.form.get(), int(self.zoom.get().strip('%')))
+
+    def show_details(self):
+        try:
+            self.read_problem()
+            if not self.details or not self.details.winfo_exists():
+                self.details = Details(self)
+            self._update_details()
+            self.details.lift()
+        except ValueError as err:
+            messagebox.showerror('Проверьте модель', str(err), parent=self)
+
+    def close(self):
+        if self.allow_replace(closing=True):
+            self.destroy()
+
     def destroy(self):
-        self.stop()
-        if hasattr(self,'poll_id'):
+        if self.job:
+            self.job.stop()
+        if hasattr(self, 'poll_id'):
             self.after_cancel(self.poll_id)
         super().destroy()
-    def fmt(self,v):return '—' if v is None else (f'{float(v):.8g}' if self.decimal.get() else str(v))
-    def refresh_table(self):
-        for child in self.table.inner.winfo_children():child.destroy()
-        if not self.events:return
-        idx=self.history.current();e=self.events[max(0,idx)];font=(FONT,max(8,int(11*self.scale.get()/100)))
-        if not e.rows:return
-        for j,name in enumerate(['Базис',*e.names,'b']):tk.Label(self.table.inner,text=name,bg='#edf5ff',font=font,padx=10,pady=9).grid(row=0,column=j,sticky='nsew',padx=1,pady=1)
-        for i,row in enumerate(e.rows):
-            title=e.names[e.basis[i]] if i<len(e.basis) else 'Оценки'
-            for j,value in enumerate([title,*map(self.fmt,row)]):
-                bg='#d8e5ff' if e.pivot and (i,j-1)==e.pivot else ('#f5f7fb' if j==0 else 'white')
-                tk.Label(self.table.inner,text=value,bg=bg,fg=INK,font=font,padx=9,pady=7).grid(row=i+1,column=j,sticky='nsew',padx=1,pady=1)
-    def rescale(self):
-        font=(FONT,max(8,int(11*self.scale.get()/100)))
-        for w in self.gridarea.inner.winfo_children():
-            if isinstance(w,ttk.Entry):w.configure(font=font)
-        self.refresh_table()
-    def close(self):
-        if self.confirm():self.stop();self.destroy()
 
-if __name__=='__main__':
-    app=App()
+
+if __name__ == '__main__':
+    app = App()
     if '--smoke-test' in sys.argv:
-        app.update();app.start(True)
-        def finish():app.stop();app.destroy()
-        app.after(600,finish)
+        app.start(True)
+        def finish_smoke():
+            if app.running:
+                app.after(30, finish_smoke)
+            else:
+                app.destroy()
+        app.after(30, finish_smoke)
     app.mainloop()
+    if '--smoke-test' in sys.argv and (not app.answer or app.answer.status != 'optimal' or str(app.answer.objective) != '200/3'):
+        sys.exit(1)
