@@ -4,7 +4,7 @@ from tkinter import ttk
 
 
 class BranchGraph(ttk.Frame):
-    def __init__(self, parent, select_run, open_run):
+    def __init__(self, parent, select_run, open_run, redraw):
         super().__init__(parent)
         self.canvas = tk.Canvas(self, width=100, height=100, bg='#f7f9fc',
                                 bd=0, highlightthickness=0, takefocus=True)
@@ -17,6 +17,9 @@ class BranchGraph(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
         self.selected = None
+        self.redraw = redraw
+        self.zoom_percent = 100
+        self.wheel_remainder = 0.0
         self.select_run = select_run
         self.open_run = open_run
         self.press = None
@@ -28,10 +31,13 @@ class BranchGraph(ttk.Frame):
         self.canvas.tag_bind('node', '<Enter>', lambda e: self._cursor('hand2'))
         self.canvas.tag_bind('node', '<Leave>', lambda e: self._cursor(''))
         self.canvas.bind('<Return>', lambda e: open_run(self.selected) if self.selected is not None else None)
-        self.canvas.bind('<MouseWheel>', lambda e: self._wheel(e, 'y'))
-        self.canvas.bind('<Shift-MouseWheel>', lambda e: self._wheel(e, 'x'))
-        self.canvas.bind('<Button-4>', lambda e: self.canvas.yview_scroll(-2, 'units'))
-        self.canvas.bind('<Button-5>', lambda e: self.canvas.yview_scroll(2, 'units'))
+        self.canvas.bind('<MouseWheel>', self._wheel)
+        self.canvas.bind('<Shift-MouseWheel>', self._scroll_horizontal)
+        self.canvas.bind('<Button-4>', lambda e: self._zoom_at(e, 1))
+        self.canvas.bind('<Button-5>', lambda e: self._zoom_at(e, -1))
+        if self.tk.call('info', 'commands', 'tk::PreciseScrollDeltas'):
+            self.canvas.bind('<TouchpadScroll>', self._touchpad)
+
 
     def _node_at_pointer(self):
         for tag in self.canvas.gettags('current'):
@@ -79,12 +85,57 @@ class BranchGraph(ttk.Frame):
         if not self.dragging and node is not None:
             (self.open_run if self.open_on_release else self.select_run)(node)
 
-    def _wheel(self, event, axis):
+    def _wheel(self, event):
+        # Windows reports 120 units per notch; older Aqua wheels use small integers.
+        divisor = 1 if self.tk.call('tk', 'windowingsystem') == 'aqua' and abs(event.delta) < 120 else 120
+        return self._zoom_at(event, event.delta / divisor)
+
+    def _scroll_horizontal(self, event):
         steps = event.delta if abs(event.delta) < 120 else int(event.delta / 120)
-        getattr(self.canvas, axis + 'view_scroll')(-steps, 'units')
+        self.canvas.xview_scroll(-steps, 'units')
         return 'break'
 
-    def draw(self, runs, fmt, statuses, family, percent):
+    def _touchpad(self, event):
+        _, dy = self.tk.splitlist(self.tk.call('tk::PreciseScrollDeltas', event.delta))
+        return self._zoom_at(event, int(dy) / 24)
+
+    def _zoom_at(self, event, delta):
+        c = self.canvas
+        if self.press is not None or not c.find_withtag('node'):
+            return 'break'
+        self.wheel_remainder += delta
+        steps = int(self.wheel_remainder)
+        self.wheel_remainder -= steps
+        old = self.zoom_percent
+        new = max(50, min(300, old + 10 * steps))
+        if new == old:
+            return 'break'
+
+        x, y = c.canvasx(event.x), c.canvasy(event.y)
+        node = self._node_at_pointer()
+        tag = f'box-{node}'
+        box = c.coords(tag)
+        self.zoom_percent = new
+        self.redraw(reveal=False)
+        if box:
+            # Text can wrap differently at the new size. Keep the same point in the card.
+            left, top, right, bottom = c.coords(tag)
+            x = left + (x-box[0]) * (right-left) / (box[2]-box[0])
+            y = top + (y-box[1]) * (bottom-top) / (box[3]-box[1])
+        else:
+            x, y = x * new / old, y * new / old
+
+        vx, vy = round(x-event.x), round(y-event.y)
+        left, top, right, bottom = map(float, c.cget('scrollregion').split())
+        left, top = min(left, vx), min(top, vy)
+        right = max(right, vx + c.winfo_width())
+        bottom = max(bottom, vy + c.winfo_height())
+        c.configure(scrollregion=(left, top, right, bottom))
+        c.xview_moveto((vx-left) / (right-left))
+        c.yview_moveto((vy-top) / (bottom-top))
+        return 'break'
+
+    def draw(self, runs, fmt, statuses, family):
         canvas = self.canvas
         self.press = self.last_click = None
         canvas.configure(cursor='')
@@ -96,7 +147,7 @@ class BranchGraph(ttk.Frame):
             canvas.configure(scrollregion=canvas.bbox('all'))
             return
 
-        scale = percent / 100
+        scale = self.zoom_percent / 100
         font_size = max(7, round(11 * scale))
         pad, gap = max(7, round(11 * scale)), round(22 * scale)
         width = round(208 * scale)

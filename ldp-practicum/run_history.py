@@ -76,6 +76,7 @@ class History(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, bg='#f3f5f9')
         self.app = app
+        self.table_percent = 100
         self.only_integer = tk.BooleanVar(self)
         top = tk.Frame(self, bg=self['bg'])
         top.pack(fill='x', pady=(0, 14))
@@ -87,7 +88,7 @@ class History(tk.Frame):
         content.pack(fill='both', expand=True, padx=12, pady=12)
         self.views = ttk.Notebook(content, style='Reference.TNotebook')
         left = tk.Frame(self.views, bg='white')
-        self.graph = BranchGraph(self.views, self.select_run, self.open_node)
+        self.graph = BranchGraph(self.views, self.select_run, self.open_node, self.draw_graph)
         self.views.add(left, text='Таблица')
         self.views.add(self.graph, text='Граф ветвей')
         self.views.bind('<<NotebookTabChanged>>', lambda e: self.draw_graph())
@@ -140,6 +141,9 @@ class History(tk.Frame):
             self.graph.canvas.bind(shortcut, lambda e: self.copy())
 
     def set_scale(self, percent):
+        if self.table_percent != percent:
+            self.table_percent = percent
+            self.graph.zoom_percent = percent
         size = max(6, round(11 * percent / 100))
         style = ttk.Style(self)
         style.configure('RunHistory.Treeview', rowheight=max(16, round(31 * percent / 100)),
@@ -173,13 +177,13 @@ class History(tk.Frame):
         self.draw_graph()
         self.preview()
 
-    def draw_graph(self):
+    def draw_graph(self, *, reveal=True):
         if self.views.select() != str(self.graph):
             return
         runs = [r for r in self.app.runs.values() if self.list.exists(str(r.id))]
-        self.graph.draw(runs, self.app.fmt, STATUS, self.app.family, int(self.app.zoom.get().strip('%')))
+        self.graph.draw(runs, self.app.fmt, STATUS, self.app.family)
         selected = self.selected()
-        self.graph.highlight(selected.id if selected else None, reveal=True)
+        self.graph.highlight(selected.id if selected else None, reveal=reveal)
 
     def select_run(self, run_id):
         self.list.selection_set(str(run_id))

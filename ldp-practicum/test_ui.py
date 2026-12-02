@@ -145,6 +145,42 @@ class UITests(TestCase):
         h.views.select(0)
         self.assertIs(h.selected(), right)
 
+    def test_graph_wheel_zoom_stays_at_pointer(self):
+        app = self.app
+        root = self.solve()
+        app.make_branch(root, 0, '<=', 33)
+        selected = self.solve()
+        app.navigate('История')
+        h = app.history
+        h.views.select(h.graph)
+        app.update()
+        c = h.graph.canvas
+        c.xview_moveto(0)
+        c.yview_moveto(0)
+        x1, y1, x2, y2 = c.coords('box-0')
+        x = round((x1+x2)/2 - c.canvasx(0))
+        y = round((y1+y2)/2 - c.canvasy(0))
+        c.event_generate('<Motion>', x=x, y=y)
+        c.event_generate('<MouseWheel>', x=x, y=y, delta=120)
+        app.update()
+        a, b, d, e = c.coords('box-0')
+        self.assertGreater(d-a, x2-x1)
+        self.assertAlmostEqual(c.canvasx(x), (a+d)/2, delta=2)
+        self.assertAlmostEqual(c.canvasy(y), (b+e)/2, delta=2)
+        self.assertIs(h.selected(), selected)
+        self.assertEqual(app.zoom.get(), '100%')
+        self.assertEqual(h.graph.zoom_percent, 110)
+        h.refresh()
+        self.assertEqual(h.graph.zoom_percent, 110)
+        c.event_generate('<MouseWheel>', x=x, y=y, delta=-120)
+        self.assertEqual(c.coords('box-0'), [x1, y1, x2, y2])
+        for delta, limit in [(12000, 300), (-12000, 50)]:
+            c.event_generate('<MouseWheel>', x=x, y=y, delta=delta)
+            self.assertEqual(h.graph.zoom_percent, limit)
+        if c.tk.call('info', 'commands', 'tk::PreciseScrollDeltas'):
+            c.event_generate('<TouchpadScroll>', x=x, y=y, delta=24)
+            self.assertEqual(h.graph.zoom_percent, 60)
+
     def test_graph_drag_from_node_and_background(self):
         app = self.app
         root = self.solve()
