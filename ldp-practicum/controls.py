@@ -48,6 +48,15 @@ def install(root, family, size):
                 ('pressed', images[kind + '_pressed']),
                 ('focus', images[kind + '_focus']),
                 ('active', images[kind + '_hover']), border=7, sticky='nsew')
+        style.element_create('Modern.navigation', 'image', images['secondary_normal'],
+            ('disabled', images['secondary_disabled']),
+            ('selected', 'pressed', images['primary_pressed']),
+            ('selected', 'focus', images['primary_focus']),
+            ('selected', 'active', images['primary_hover']),
+            ('selected', images['primary_normal']),
+            ('pressed', images['secondary_pressed']),
+            ('focus', images['secondary_focus']),
+            ('active', images['secondary_hover']), border=7, sticky='nsew')
         style.element_create('Modern.chevron', 'image', images['chevron'],
             ('disabled', images['chevron_disabled']),
             ('pressed', images['chevron_active']),
@@ -60,13 +69,6 @@ def install(root, family, size):
         for direction in ('up', 'down'):
             style.element_create('Modern.' + direction + 'arrow', 'image',
                                  images['spin_' + direction], sticky='')
-    style.layout('Breadcrumb.TButton', [('Button.padding', {'sticky': 'nsew', 'children': [
-        ('Button.focus', {'sticky': 'nsew', 'children': [('Button.label', {'sticky': 'nsew'})]})]})])
-    style.configure('Breadcrumb.TButton', font=(family, size), padding=(6, 4),
-                    foreground='#68768b', background='#ffffff', anchor='center',
-                    focusthickness=1, focuscolor='#315fea')
-    style.map('Breadcrumb.TButton', foreground=[('disabled', '#adb7c6'),
-                ('selected', '#315fea'), ('active', '#315fea')])
     style.configure('Reference.TNotebook', borderwidth=0, background='#ffffff',
                     bordercolor='#ffffff', lightcolor='#ffffff', darkcolor='#ffffff')
     for name, element in [('Card.TFrame', 'card'), ('Tint.Card.TFrame', 'card_tint')]:
@@ -87,6 +89,7 @@ def install(root, family, size):
             ('Spinbox.textarea', {'sticky': 'nsew'})]})]})])
     style.configure('TSpinbox', padding=(3, 1), background='#ffffff', fieldbackground='#ffffff')
     for name, kind, padding in [('TButton', 'secondary', (8, 2)),
+                                 ('Navigation.TButton', 'navigation', (12, 4)),
                                  ('Primary.TButton', 'primary', (8, 2)),
                                  ('Danger.TButton', 'danger', (8, 2)),
                                  ('Small.TButton', 'secondary', (8, 2))]:
@@ -98,6 +101,8 @@ def install(root, family, size):
             foreground='#ffffff' if primary else '#9b434b' if kind == 'danger' else '#243958',
             font=(family, size, 'normal'))
         style.map(name, foreground=[('disabled', '#8c9bb3')])
+    style.configure('Navigation.TButton', font=(family, size + 1, 'bold'))
+    style.map('Navigation.TButton', foreground=[('disabled', '#8c9bb3'), ('selected', '#ffffff')])
     style.layout('TCombobox', [('Modern.field', {'sticky': 'nsew', 'children': [
         ('Combobox.padding', {'sticky': 'nsew', 'children': [
             ('Modern.chevron', {'side': 'right', 'sticky': 'ns'}),

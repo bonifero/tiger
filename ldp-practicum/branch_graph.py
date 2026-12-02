@@ -180,7 +180,7 @@ class BranchGraph(ttk.Frame):
                                           font=(family, font_size, weight), fill=color, tags=tags)
                 y = canvas.bbox(item)[3] + 3
             if run.integral:
-                label = canvas.create_text(pad + 5, y + 2, anchor='nw', text='целый',
+                label = canvas.create_text(width - pad - 5, y + 2, anchor='ne', text='целый',
                                            font=(family, font_size, 'bold'), fill='#a12b37', tags=tags)
                 x1, y1, x2, y2 = canvas.bbox(label)
                 badge = canvas.create_rectangle(x1-4, y1-1, x2+4, y2+1, fill='#ffe6e7',

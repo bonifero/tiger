@@ -70,7 +70,8 @@ class SolverTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         load(path)
     def test_presets(self):
-        for p,expected in zip(PRESETS,[67,2905,5500000,165,None,2800,18800]):
+        self.assertEqual(PRESETS[2].c, (1000, 500, 2600, 4800))
+        for p,expected in zip(PRESETS,[67,2905,6500000,165,None,2800,18800]):
             with self.subTest(p=p.name):
                 e=result(p,True)
                 self.assertEqual(e.status,'infeasible' if expected is None else 'optimal')

@@ -113,7 +113,18 @@ class UITests(TestCase):
         self.assertEqual(len(c.find_withtag('edge')), 2)
         text = [c.itemcget(i, 'text') for i in c.find_withtag('run-1') if c.type(i) == 'text']
         self.assertNotIn('целый', text)
-        self.assertIn('целый', [c.itemcget(i, 'text') for i in c.find_withtag('run-2') if c.type(i) == 'text'])
+        for zoom in (50, 300, 100):
+            h.graph.zoom_percent = zoom
+            h.refresh()
+            items = c.find_withtag('run-2')
+            label = next(i for i in items if c.type(i) == 'text' and c.itemcget(i, 'text') == 'целый')
+            badge = next(i for i in items if c.type(i) == 'rectangle' and i not in c.find_withtag('box-2'))
+            _, top, badge_right, bottom = c.coords(badge)
+            box = c.coords('box-2')
+            pad = max(7, round(11 * zoom / 100))
+            self.assertAlmostEqual(box[2] - badge_right, pad, delta=2)
+            self.assertAlmostEqual(box[3] - bottom, pad, delta=2)
+            self.assertTrue(all(c.bbox(i)[3] <= top for i in items if c.type(i) == 'text' and i != label))
         self.assertIn('267/4', ' '.join(text))
         self.assertIn('x2 = 135/4', ' '.join(text))
         left_box = c.coords('box-1')

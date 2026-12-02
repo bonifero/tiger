@@ -143,8 +143,9 @@ class App(tk.Tk):
         self.label(header, 'ЛП · Практикум', size=15, bold=True).pack(side='left', padx=(0, 22))
         self.nav = {}
         for name in ('Решение', 'История'):
-            button = Button(header, text=name, command=lambda n=name: self.navigate(n), style='Breadcrumb.TButton')
-            button.pack(side='left', padx=2)
+            button = Button(header, text=name, width=9, command=lambda n=name: self.navigate(n),
+                            style='Navigation.TButton')
+            button.pack(side='left', padx=(0, 6))
             self.nav[name] = button
         Combobox(header, textvariable=self.zoom, values=('50%', '75%', '100%', '125%', '150%'), width=5, state='readonly').pack(side='right')
         self.label(header, 'Масштаб таблиц', size=10, color=MUTED).pack(side='right', padx=8)
