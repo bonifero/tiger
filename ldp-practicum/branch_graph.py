@@ -17,22 +17,67 @@ class BranchGraph(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
         self.selected = None
-        self.canvas.tag_bind('node', '<Button-1>', lambda e: self._activate(select_run))
-        self.canvas.tag_bind('node', '<Double-1>', lambda e: self._activate(open_run))
-        self.canvas.tag_bind('node', '<Enter>', lambda e: self.canvas.configure(cursor='hand2'))
-        self.canvas.tag_bind('node', '<Leave>', lambda e: self.canvas.configure(cursor=''))
+        self.select_run = select_run
+        self.open_run = open_run
+        self.press = None
+        self.last_click = None
+        self.canvas.bind('<ButtonPress-1>', self._press)
+        self.canvas.bind('<Double-ButtonPress-1>', lambda e: self._press(e, double=True))
+        self.canvas.bind('<B1-Motion>', self._drag)
+        self.canvas.bind('<ButtonRelease-1>', self._release)
+        self.canvas.tag_bind('node', '<Enter>', lambda e: self._cursor('hand2'))
+        self.canvas.tag_bind('node', '<Leave>', lambda e: self._cursor(''))
         self.canvas.bind('<Return>', lambda e: open_run(self.selected) if self.selected is not None else None)
         self.canvas.bind('<MouseWheel>', lambda e: self._wheel(e, 'y'))
         self.canvas.bind('<Shift-MouseWheel>', lambda e: self._wheel(e, 'x'))
         self.canvas.bind('<Button-4>', lambda e: self.canvas.yview_scroll(-2, 'units'))
         self.canvas.bind('<Button-5>', lambda e: self.canvas.yview_scroll(2, 'units'))
 
-    def _activate(self, callback):
+    def _node_at_pointer(self):
         for tag in self.canvas.gettags('current'):
             if tag.startswith('run-'):
-                self.canvas.focus_set()
-                callback(int(tag[4:]))
-                return 'break'
+                return int(tag[4:])
+        return None
+
+    def _cursor(self, shape):
+        if self.press is None:
+            self.canvas.configure(cursor=shape)
+
+    def _press(self, event, double=False):
+        self.canvas.focus_set()
+        self.press = (event.x, event.y)
+        self.pressed_node = self._node_at_pointer()
+        self.open_on_release = double and self.pressed_node == self.last_click
+        self.dragging = False
+        self.canvas.scan_mark(event.x, event.y)
+
+    def _drag(self, event):
+        if self.press is None:
+            return
+        if not self.dragging:
+            x, y = self.press
+            if max(abs(x - event.x), abs(y - event.y)) < 5:
+                return
+            # Leave room to grab and move even a tree that fits in the viewport.
+            bounds = self.canvas.bbox('all')
+            if bounds is None:
+                return
+            left, top, right, bottom = bounds
+            dx = max(0, self.canvas.winfo_width() - 40)
+            dy = max(0, self.canvas.winfo_height() - 40)
+            self.canvas.configure(scrollregion=(left-dx, top-dy, right+dx, bottom+dy), cursor='fleur')
+            self.dragging = True
+        self.canvas.scan_dragto(event.x, event.y, gain=1)
+
+    def _release(self, event):
+        if self.press is None:
+            return
+        self.press = None
+        node = self.pressed_node
+        self.last_click = None if self.dragging else node
+        self._cursor('hand2' if self._node_at_pointer() is not None else '')
+        if not self.dragging and node is not None:
+            (self.open_run if self.open_on_release else self.select_run)(node)
 
     def _wheel(self, event, axis):
         steps = event.delta if abs(event.delta) < 120 else int(event.delta / 120)
@@ -41,6 +86,8 @@ class BranchGraph(ttk.Frame):
 
     def draw(self, runs, fmt, statuses, family, percent):
         canvas = self.canvas
+        self.press = self.last_click = None
+        canvas.configure(cursor='')
         canvas.delete('all')
         self.selected = None
         if not runs:
@@ -81,6 +128,14 @@ class BranchGraph(ttk.Frame):
                 item = canvas.create_text(pad, y, text=text, width=width - 2*pad, anchor='nw',
                                           font=(family, font_size, weight), fill=color, tags=tags)
                 y = canvas.bbox(item)[3] + 3
+            if run.integral:
+                label = canvas.create_text(pad + 5, y + 2, anchor='nw', text='целый',
+                                           font=(family, font_size, 'bold'), fill='#a12b37', tags=tags)
+                x1, y1, x2, y2 = canvas.bbox(label)
+                badge = canvas.create_rectangle(x1-4, y1-1, x2+4, y2+1, fill='#ffe6e7',
+                                                outline='', tags=tags)
+                canvas.tag_lower(badge, label)
+                y = y2 + 5
             heights[run.id] = y + pad - 3
             level_height[level] = max(level_height.get(level, 0), heights[run.id])
             canvas.coords(bg, 0, 0, width, heights[run.id])

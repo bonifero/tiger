@@ -80,7 +80,8 @@ class App(tk.Tk):
         self.family = next((f for f in ('Segoe UI', 'SF Pro Text', 'Helvetica Neue', 'Arial') if f in families), 'Arial')
         self.option_add('*Font', (self.family, 11))
         self._style()
-        self.runs = []
+        self.runs = {}
+        self.next_run_id = 0
         self.source = None     # Snapshot from which this draft was opened or branched.
         self.answer = None     # Snapshot corresponding exactly to the current editor.
         self.file_path = None
@@ -466,11 +467,12 @@ class App(tk.Tk):
         job, self.job = self.job, None
         job.stop()
         is_optimal = status == 'optimal' and event is not None
-        run = Run(len(self.runs), self.source.id if self.source else None, job.problem, job.integer,
+        run = Run(self.next_run_id, self.source.id if self.source else None, job.problem, job.integer,
                   job.goal, status, change_note(self.source, job.problem, job.integer, job.goal),
                   event.x if is_optimal else (), event.objective if is_optimal else None,
                   tuple(self.events), tuple(self.log))
-        self.runs.append(run)
+        self.runs[run.id] = run
+        self.next_run_id += 1
         self.source = self.answer = run
         self.status.set(self.log[-1] if status == 'error' else f'G{run.id} · {STATUS[status]}')
         self._lock_controls()
@@ -488,6 +490,32 @@ class App(tk.Tk):
         if self.allow_replace():
             self.set_problem(run.problem, run.integer, run.goal, source=run, answer=run)
             self.navigate('Решение')
+
+    def remove_history(self, root_id=None):
+        if not self.runs or (root_id is not None and root_id not in self.runs):
+            return
+        if root_id is None:
+            self.runs.clear()
+            self.next_run_id = 0
+            parent_id = None
+        else:
+            parent_id = self.runs[root_id].parent
+            removed = {root_id}
+            # Creation order puts every parent before its descendants, including filtered runs.
+            for run in self.runs.values():
+                if run.parent in removed:
+                    removed.add(run.id)
+            for run_id in removed:
+                del self.runs[run_id]
+        if self.source and self.source.id not in self.runs:
+            self.source = None
+        if self.answer and self.answer.id not in self.runs:
+            self.answer = None
+            self._reset_steps()
+            self._update_details()
+        self.status.set('История очищена' if root_id is None else f'Ветвь G{root_id} удалена')
+        self._show_result()
+        self.history.refresh(parent_id)
 
     def branch_dialog(self, run):
         if not run or self.running:
@@ -513,7 +541,7 @@ class App(tk.Tk):
         rhs = tk.StringVar(dlg)
         bound_entry = ttk.Entry(row, textvariable=rhs, width=12)
         bound_entry.pack(side='left')
-        var.current(next((i for i, v in enumerate(run.x) if v.denominator != 1), 0))
+        var.current(0)
 
         def apply(*_):
             if not rhs.get().strip():

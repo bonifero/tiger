@@ -1,7 +1,7 @@
 """Completed runs are immutable. Reopening one creates an editable working copy."""
 from dataclasses import dataclass
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from branch_graph import BranchGraph
 from controls import Button, Card
@@ -129,6 +129,12 @@ class History(tk.Frame):
             button = Button(actions, text=title, command=action)
             button.pack(side='left', padx=(0, 8))
             self.buttons.append(button)
+        self.clear_button = Button(actions, text='Очистить историю', width=0,
+                                   style='Danger.TButton', command=self.clear)
+        self.clear_button.pack(side='right')
+        self.delete_button = Button(actions, text='Удалить ветвь', width=0,
+                                    style='Danger.TButton', command=self.delete_branch)
+        self.delete_button.pack(side='right', padx=8)
         for shortcut in ('<Control-c>', '<Command-c>'):
             self.list.bind(shortcut, lambda e: self.copy())
             self.graph.canvas.bind(shortcut, lambda e: self.copy())
@@ -145,7 +151,7 @@ class History(tk.Frame):
 
     def selected(self):
         ids = self.list.selection()
-        return self.app.runs[int(ids[0])] if ids else None
+        return self.app.runs.get(int(ids[0])) if ids else None
 
     def refresh(self, selected=None):
         old = self.selected()
@@ -153,7 +159,7 @@ class History(tk.Frame):
             selected = old.id
         self.list.delete(*self.list.get_children())
         last = None
-        for run in self.app.runs:
+        for run in self.app.runs.values():
             if self.only_integer.get() and not run.integral:
                 continue
             parent = str(run.parent) if run.parent is not None and self.list.exists(str(run.parent)) else ''
@@ -170,7 +176,7 @@ class History(tk.Frame):
     def draw_graph(self):
         if self.views.select() != str(self.graph):
             return
-        runs = [r for r in self.app.runs if self.list.exists(str(r.id))]
+        runs = [r for r in self.app.runs.values() if self.list.exists(str(r.id))]
         self.graph.draw(runs, self.app.fmt, STATUS, self.app.family, int(self.app.zoom.get().strip('%')))
         selected = self.selected()
         self.graph.highlight(selected.id if selected else None, reveal=True)
@@ -194,8 +200,20 @@ class History(tk.Frame):
         self.text.delete('1.0', 'end')
         self.text.insert('1.0', body)
         self.text.configure(state='disabled')
-        for button in self.buttons:
+        self.clear_button.state(['!disabled' if self.app.runs else 'disabled'])
+        for button in (*self.buttons, self.delete_button):
             button.state(['!disabled'] if selected else ['disabled'])
+
+    def clear(self):
+        if self.app.runs and messagebox.askyesno('Очистить историю?',
+                'Удалить все расчёты и ветви, включая скрытые фильтром?', parent=self):
+            self.app.remove_history()
+
+    def delete_branch(self):
+        run = self.selected()
+        if run and messagebox.askyesno('Удалить ветвь?',
+                f'Удалить G{run.id} и все его дочерние узлы, включая скрытые фильтром?', parent=self):
+            self.app.remove_history(run.id)
 
     def open(self):
         if self.selected():

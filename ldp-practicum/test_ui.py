@@ -72,13 +72,17 @@ class UITests(TestCase):
     def test_manual_branch_bound(self):
         app = self.app
         root = self.solve()
-        app.branch_dialog(root)
+        app.make_branch(root, 0, '<=', 33)
+        left = self.solve()
+        self.assertEqual(left.x[:2], (33, Fraction(135, 4)))
+        app.branch_dialog(left)
         app.update()
         dialog = next(w for w in app.winfo_children() if isinstance(w, tk.Toplevel))
         panel = dialog.winfo_children()[0]
         row, actions = panel.winfo_children()[1:]
         var, sign, entry = row.winfo_children()
         create = actions.winfo_children()[0]
+        self.assertEqual(var.get(), 'x1')
         self.assertEqual(entry.get(), '')
         self.assertTrue(create.instate(['disabled']))
         var.current(1)
@@ -108,6 +112,8 @@ class UITests(TestCase):
         c = h.graph.canvas
         self.assertEqual(len(c.find_withtag('edge')), 2)
         text = [c.itemcget(i, 'text') for i in c.find_withtag('run-1') if c.type(i) == 'text']
+        self.assertNotIn('целый', text)
+        self.assertIn('целый', [c.itemcget(i, 'text') for i in c.find_withtag('run-2') if c.type(i) == 'text'])
         self.assertIn('267/4', ' '.join(text))
         self.assertIn('x2 = 135/4', ' '.join(text))
         left_box = c.coords('box-1')
@@ -138,6 +144,76 @@ class UITests(TestCase):
         self.assertFalse(c.find_withtag('edge'))
         h.views.select(0)
         self.assertIs(h.selected(), right)
+
+    def test_graph_drag_from_node_and_background(self):
+        app = self.app
+        root = self.solve()
+        app.make_branch(root, 0, '<=', 33)
+        child = self.solve()
+        app.navigate('История')
+        h = app.history
+        h.views.select(h.graph)
+        app.update()
+        h.select_run(child.id)
+        c = h.graph.canvas
+        c.xview_moveto(0)
+        c.yview_moveto(0)
+        x1, y1, _, _ = c.coords('box-0')
+        node_point = round(x1 + 6 - c.canvasx(0)), round(y1 + 6 - c.canvasy(0))
+        for x, y in (node_point, (4, 4)):
+            before = c.canvasx(0), c.canvasy(0)
+            c.event_generate('<Motion>', x=x, y=y)
+            c.event_generate('<ButtonPress-1>', x=x, y=y)
+            c.event_generate('<B1-Motion>', x=x+38, y=y+25)
+            c.event_generate('<ButtonRelease-1>', x=x+38, y=y+25)
+            app.update()
+            self.assertAlmostEqual(c.canvasx(0), before[0] - 38, delta=2)
+            self.assertAlmostEqual(c.canvasy(0), before[1] - 25, delta=2)
+            self.assertIs(h.selected(), child)
+            self.assertEqual(app.page, 'История')
+
+    def test_remove_subtree_and_clear_hidden_history(self):
+        app = self.app
+        root = self.solve()
+        app.make_branch(root, 0, '<=', 33)
+        left = self.solve()
+        app.make_branch(root, 0, '>=', 34)
+        right = self.solve()
+        app.make_branch(left, 1, '<=', 33)
+        leaf = self.solve()
+        app.navigate('История')
+        h = app.history
+        h.select_run(left.id)
+        with patch('run_history.messagebox.askyesno', return_value=False):
+            h.delete_button.invoke()
+        self.assertEqual(len(app.runs), 4)
+        with patch('run_history.messagebox.askyesno', return_value=True):
+            h.delete_button.invoke()
+        self.assertEqual(list(app.runs), [root.id, right.id])
+        self.assertIs(h.selected(), root)
+        self.assertIsNone(app.answer)
+        self.assertIsNone(app.source)
+        self.assertEqual(app.read_problem(), leaf.problem)
+        app.make_branch(right, 1, '>=', 0)
+        new = self.solve()
+        self.assertGreater(new.id, leaf.id)
+        self.assertEqual(new.parent, right.id)
+        app.navigate('История')
+        h.only_integer.set(True)
+        h.refresh()
+        self.assertFalse(h.list.exists(str(root.id)))
+        with patch('run_history.messagebox.askyesno', return_value=True):
+            h.select_run(right.id)
+            h.delete_button.invoke()
+        self.assertEqual(list(app.runs), [root.id])
+        self.assertIsNone(h.selected())
+        self.assertTrue(h.clear_button.instate(['!disabled']))
+        with patch('run_history.messagebox.askyesno', return_value=True):
+            h.clear_button.invoke()
+        self.assertFalse(app.runs)
+        self.assertTrue(h.clear_button.instate(['disabled']))
+        after = self.solve()
+        self.assertEqual((after.id, after.parent), (0, None))
 
     def test_step_stop_and_restart(self):
         app = self.app
