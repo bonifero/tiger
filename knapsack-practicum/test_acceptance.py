@@ -64,7 +64,7 @@ class AcceptanceTests(unittest.TestCase):
         target.event_generate('<<Paste>>')
         self.app.update()
 
-    def complete_tables(self, p):
+    def complete_tables(self, p, plan=None):
         # Expected answers never come from Lesson.solution / solver / displayed rows.
         for j in reversed(range(len(p.weights))):
             states = [0] if j == 0 else range(p.capacity + 1)
@@ -77,7 +77,11 @@ class AcceptanceTests(unittest.TestCase):
                 best = max(v for v in row if v != '—')
                 candidates.append(row)
                 # Last tied column tests that first-maximum-only checking is absent.
-                summaries.append([best, max(x for x, v in enumerate(row) if v == best)])
+                choice = max(x for x, v in enumerate(row) if v == best)
+                if plan is not None and y == sum(w*x for w, x in zip(p.weights[:j], plan[:j])):
+                    choice = plan[j]
+                    self.assertEqual(row[choice], best)
+                summaries.append([best, choice])
             self.assertEqual((self.app.lesson.phase, self.app.lesson.current_stage.index), ('candidates', j))
             self.paste(self.app.answer_grid, candidates)
             self.app.check_button.invoke()
@@ -108,7 +112,7 @@ class AcceptanceTests(unittest.TestCase):
                 with self.subTest(task=index, plan=plan):
                     self.app.set_problem(p)
                     self.assertTrue(self.app.begin())
-                    self.complete_tables(p)
+                    self.complete_tables(p, plan=plan)
                     report = self.finish(p, plan)
                     self.assertEqual(self.app.lesson.errors, 0)
                     self.assertEqual(len(self.app.accepted), 2*len(p.weights))
@@ -466,7 +470,7 @@ class AcceptanceTests(unittest.TestCase):
             self.assertLessEqual(button.winfo_rooty() + button.winfo_height(),
                                  self.app.winfo_rooty() + self.app.winfo_height(), text)
         assert_button('Открыть таблицу')
-        self.complete_tables(PRESETS[0])
+        self.complete_tables(PRESETS[0], plan=(1, 1, 1, 1))
         assert_button('Открыть все принятые максимумы')
         self.finish(PRESETS[0], (1, 1, 1, 1))
         assert_button('Сохранить отчёт  ↓')

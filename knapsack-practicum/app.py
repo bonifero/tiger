@@ -14,7 +14,7 @@ from dataclasses import replace
 from model import Problem, parse_number, fmt_number
 from lesson import Lesson
 from formats import load, save
-from presets import PRESETS
+from variant_files import load_variants, variants_directory
 from controls import Button, Combobox, Card, CONTROL_FONT_SIZE, install as install_controls
 
 TITLE = 'Рюкзак · Практикум'
@@ -497,7 +497,7 @@ class DataGrid(tk.Frame):
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, variants_dir=None):
         super().__init__()
         self.title(TITLE)
         width = max(980, min(1380, self.winfo_screenwidth() - 40))
@@ -527,7 +527,18 @@ class App(tk.Tk):
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.bind('<Control-s>', lambda e: self.save_file())
         self.bind('<Command-s>', lambda e: self.save_file())
-        self.set_problem(PRESETS[0])
+        self.variants_dir = Path(variants_dir) if variants_dir is not None else variants_directory()
+        self.variants = {}
+        catalog_error = None
+        try:
+            self.variants = load_variants(self.variants_dir)
+        except ValueError as exc:
+            catalog_error = str(exc)
+        initial = next(iter(self.variants.values()),
+                       Problem('Своя задача', 4, (1,), ((0, 0),)))
+        self.set_problem(initial)
+        if catalog_error:
+            self._message(f'Не удалось загрузить варианты: {catalog_error}', error=True)
         self.bind('<Configure>', self._on_resize, add='+')
 
     def _on_resize(self, event):
@@ -695,6 +706,7 @@ class App(tk.Tk):
         return True
 
     def set_problem(self, problem):
+        self.preset_label = next((label for label, item in self.variants.items() if item == problem), problem.name)
         self.problem = problem
         self.lesson = None
         self._suspended_lesson = None
@@ -743,8 +755,8 @@ class App(tk.Tk):
                       'Выберите вариант или задайте собственные веса и ценности.')
         picker = tk.Frame(self.content, bg=BG)
         picker.pack(fill='x', pady=(0, 10 if self.compact else 16))
-        self.preset_var = tk.StringVar(value=self.problem.name)
-        self.preset_box = Combobox(picker, values=[p.name for p in PRESETS],
+        self.preset_var = tk.StringVar(value=self.preset_label)
+        self.preset_box = Combobox(picker, values=list(self.variants), postcommand=self.refresh_presets,
                                        textvariable=self.preset_var, state='readonly', width=32)
         self.preset_box.pack(side='left')
         self.preset_box.bind('<<ComboboxSelected>>', self.choose_preset)
@@ -937,14 +949,33 @@ class App(tk.Tk):
         except (ValueError, TypeError, ZeroDivisionError) as exc:
             self._message(str(exc), error=True)
 
+    def refresh_presets(self):
+        try:
+            variants = load_variants(self.variants_dir)
+        except ValueError as exc:
+            self._message(f'Не удалось загрузить варианты: {exc}', error=True)
+            return False
+        self.variants = variants
+        self.preset_box.configure(values=list(variants))
+        return True
+
     def choose_preset(self, _event=None):
-        index = self.preset_box.current()
-        if index < 0:
+        label = self.preset_var.get()
+        # Re-read before applying as well: a file may change while the list is open.
+        if not self.refresh_presets():
+            self.preset_var.set(self.preset_label)
+            return
+        problem = self.variants.get(label)
+        if problem is None:
+            self.preset_var.set(self.preset_label)
+            self._message('Список вариантов изменился. Выберите вариант заново.', error=True)
             return
         if self._confirm_replace():
-            self.set_problem(PRESETS[index])
+            self.set_problem(problem)
+            self.preset_label = label
+            self.preset_var.set(label)
         else:
-            self.preset_var.set(self.problem.name)
+            self.preset_var.set(self.preset_label)
 
     def open_file(self):
         path = filedialog.askopenfilename(parent=self, title='Открыть условие',
@@ -975,7 +1006,11 @@ class App(tk.Tk):
                 return
             problem = replace(problem, name=name.strip() or problem.name)
             save(path, problem)
+            if problem.name != self.problem.name:
+                self.preset_label = problem.name
             self.problem = problem
+            if self.screen == 'editor':
+                self.preset_var.set(self.preset_label)
             self.name_var.set(problem.name)
             self.dirty = False
             self._message(f'Условие сохранено: {Path(path).name}')
@@ -1155,7 +1190,7 @@ class App(tk.Tk):
     def _build_restore(self, parent):
         self._label(parent, 'Итоговый план', size=12, bold=True).pack(anchor='w')
         self._label(parent, 'yⱼ₊₁ = yⱼ + aⱼ · xⱼ', size=14, color=BLUE).pack(anchor='w', pady=(14, 8))
-        self._label(parent, 'Введите ресурс y до каждого груза и его количество x. Любой оптимальный допустимый план будет принят.',
+        self._label(parent, 'Введите ресурс y до каждого груза и его количество x. Берите x* из своих принятых таблиц в строках с соответствующим y.',
                     color=MUTED, wraplength=740, justify='left', anchor='w').pack(fill='x', pady=(0, 20))
         columns = ['Обратный ход'] + [f'Груз {i + 1}' for i in range(len(self.problem.weights))]
         rows = [['Ресурс до груза yⱼ'] + [''] * len(self.problem.weights),

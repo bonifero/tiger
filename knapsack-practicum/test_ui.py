@@ -19,7 +19,7 @@ class InterfaceTests(unittest.TestCase):
     def tearDown(self):
         self.app.destroy()
 
-    def complete_tables(self):
+    def complete_tables(self, plan=None):
         while self.app.lesson.phase in ('candidates', 'summary'):
             stage = self.app.lesson.current_stage
             grid = self.app.answer_grid
@@ -31,7 +31,10 @@ class InterfaceTests(unittest.TestCase):
             else:
                 for r, y in enumerate(stage.states):
                     grid.set_value(r, 1, fmt_number(stage.best[y]))
-                    grid.set_value(r, 2, stage.choices[y][0])
+                    choice = stage.choices[y][0]
+                    if plan is not None and y == sum(w*x for w, x in zip(self.app.problem.weights[:stage.index], plan[:stage.index])):
+                        choice = plan[stage.index]
+                    grid.set_value(r, 2, choice)
             self.assertTrue(self.app.check_answers())
 
     def test_editor_roundtrip_and_ragged_limits(self):
@@ -160,7 +163,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_source_field_change_clears_completed_result(self):
         self.app.begin()
-        self.complete_tables()
+        self.complete_tables(plan=(1, 1, 1, 1))
         for i in range(4):
             self.app.answer_grid.set_value(0, i + 1, i)
             self.app.answer_grid.set_value(1, i + 1, 1)
@@ -184,10 +187,10 @@ class InterfaceTests(unittest.TestCase):
     def test_full_workflow_accepts_alternate_optimum_with_states(self):
         self.app.set_problem(PRESETS[0])
         self.assertTrue(self.app.begin())
-        self.complete_tables()
+        self.complete_tables(plan=(1, 1, 1, 1))
         self.assertEqual(self.app.lesson.phase, 'restore')
         self.assertEqual(len(self.app.accepted), 2 * len(PRESETS[0].weights))
-        # The canonical sequence chosen in summary tables differs from this optimum.
+        # The student chose this noncanonical optimum in their summary tables.
         plan, states = (1, 1, 1, 1), (0, 1, 2, 3)
         for i, x in enumerate(plan):
             self.app.answer_grid.set_value(1, i + 1, x)
@@ -207,6 +210,31 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn('Принятые шаги', report)
         window = self.app.open_summary_sheet()
         window.destroy()
+
+    def test_restore_rejects_an_optimum_that_disagrees_with_accepted_tables(self):
+        self.app.set_problem(Problem('Ничьи', 2, (1, 1, 1), ((0, 1, 2),) * 3))
+        self.app.begin()
+        self.complete_tables(plan=(0, 0, 2))
+        accepted = list(self.app.accepted)
+        # Same objective, feasible and consistent y; only the student's x* differs.
+        for j, (y, x) in enumerate(zip((0, 0, 1), (0, 1, 1)), 1):
+            self.app.answer_grid.set_value(0, j, y)
+            self.app.answer_grid.set_value(1, j, x)
+        self.assertFalse(self.app.check_answers())
+        self.assertEqual(self.app.answer_grid.invalid, {(1, 2)})
+        self.assertEqual(self.app.lesson.phase, 'restore')
+        self.assertIsNone(self.app.final_plan)
+        self.assertEqual(self.app.accepted, accepted)
+        self.app.return_to_editor()
+        self.app.navigate_to_lesson()
+        self.assertEqual(self.app.answer_grid.invalid, {(1, 2)})
+        self.assertEqual(self.app.answer_grid.rows[1][1:], ['0', '1', '1'])
+        for j, (y, x) in enumerate(zip((0, 0, 0), (0, 0, 2)), 1):
+            self.app.answer_grid.set_value(0, j, y)
+            self.app.answer_grid.set_value(1, j, x)
+        self.assertTrue(self.app.check_answers())
+        self.assertEqual(self.app.final_plan, (0, 0, 2))
+        self.assertIn('Ошибки: 1', self.app.report_text())
 
     def test_underfilled_plan_and_export(self):
         self.app.set_problem(PRESETS[3])

@@ -27,7 +27,7 @@ class UsabilityTests(unittest.TestCase):
         self.app.destroy()
         self.assertEqual(self.callback_errors, [])
 
-    def accept_table(self):
+    def accept_table(self, plan=None):
         stage = self.app.lesson.current_stage
         grid = self.app.answer_grid
         if self.app.lesson.phase == 'candidates':
@@ -38,7 +38,10 @@ class UsabilityTests(unittest.TestCase):
         else:
             for r, y in enumerate(stage.states):
                 grid.set_value(r, 1, stage.best[y])
-                grid.set_value(r, 2, stage.choices[y][0])
+                choice = stage.choices[y][0]
+                if plan is not None and y == sum(w*x for w, x in zip(self.app.problem.weights[:stage.index], plan[:stage.index])):
+                    choice = plan[stage.index]
+                grid.set_value(r, 2, choice)
         self.assertTrue(self.app.check_answers())
         self.app.update_idletasks()
 
@@ -151,7 +154,7 @@ class UsabilityTests(unittest.TestCase):
     def test_finished_lesson_retains_every_candidate_and_summary_table(self):
         self.app.begin()
         while self.app.lesson.phase in ('candidates', 'summary'):
-            self.accept_table()
+            self.accept_table(plan=(1, 1, 1, 1))
         for i in range(4):
             self.app.answer_grid.set_value(0, i + 1, i)
             self.app.answer_grid.set_value(1, i + 1, 1)
@@ -198,7 +201,7 @@ class UsabilityTests(unittest.TestCase):
         self.assertTrue(self.app.begin())
         self.assertEqual(self.app.lesson.errors, 2)
         while self.app.lesson.phase in ('candidates', 'summary'):
-            self.accept_table()
+            self.accept_table(plan=(1, 1, 1, 1))
         for i in range(4):
             self.app.answer_grid.set_value(0, i + 1, i)
             self.app.answer_grid.set_value(1, i + 1, 1)

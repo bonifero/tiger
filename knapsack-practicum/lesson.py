@@ -130,6 +130,12 @@ class Lesson:
         objective = sum(row[x] for row, x in zip(self.problem.values, values))
         if objective != self.solution.objective:
             return self._wrong(tuple((0, j) for j in range(len(values))))
+        # Reconstruct the student's accepted policy, including their tie choices.
+        # Feasibility above guarantees that every visited state is in its table.
+        invalid_choices = [(0, j) for j, (y, x) in enumerate(zip(expected_states, values))
+                           if self.accepted_summaries[j][y][1] != x]
+        if invalid_choices:
+            return self._wrong(invalid_choices)
         self.accepted_plan = tuple(values)
         self.accepted_states = tuple(expected_states)
         self.phase = "done"
@@ -145,5 +151,5 @@ class Lesson:
         if self.phase == "summary":
             return "В каждой строке найдите наибольшее значение и номер его столбца x. При равных максимумах подходит любой из этих столбцов."
         if self.phase == "restore":
-            return "Начните с y₁ = 0. Возьмите оптимальное x₁, затем переходите к y₂ = y₁ + a₁·x₁ и повторяйте для следующих грузов."
+            return "Начните с y₁ = 0. Возьмите x₁* из своей принятой таблицы при y₁ = 0, затем переходите к y₂ = y₁ + a₁·x₁. Для каждого следующего груза берите x* из его принятой таблицы в строке с полученным y."
         return "Работа завершена. Можно начать новую задачу."
