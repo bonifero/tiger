@@ -1,7 +1,7 @@
 """Offline LP and integer programming workbench for laboratory 2."""
 from collections import deque
 from dataclasses import replace
-from math import ceil, floor, prod
+from math import prod
 from pathlib import Path
 import queue
 import sys
@@ -511,17 +511,14 @@ class App(tk.Tk):
         op.pack(side='left', padx=6)
         op.current(0)
         rhs = tk.StringVar(dlg)
-        ttk.Entry(row, textvariable=rhs, width=12).pack(side='left')
+        bound_entry = ttk.Entry(row, textvariable=rhs, width=12)
+        bound_entry.pack(side='left')
         var.current(next((i for i, v in enumerate(run.x) if v.denominator != 1), 0))
 
-        def suggest(*_):
-            if run.x:
-                value = run.x[var.current()]
-                rhs.set(floor(value) if op.current() == 0 else ceil(value))
-            else:
-                rhs.set('0')
-
         def apply(*_):
+            if not rhs.get().strip():
+                bound_entry.focus_set()
+                return
             try:
                 self.make_branch(run, var.current(), '<=' if op.current() == 0 else '>=', number(rhs.get()))
             except ValueError as err:
@@ -529,17 +526,17 @@ class App(tk.Tk):
                 return
             dlg.destroy()
 
-        var.bind('<<ComboboxSelected>>', suggest)
-        op.bind('<<ComboboxSelected>>', suggest)
-        suggest()
         actions = tk.Frame(panel, bg=WHITE)
         actions.pack(fill='x', pady=(14, 0))
-        Button(actions, text='Создать ветвь', style='Primary.TButton', command=apply).pack(side='right')
+        create = Button(actions, text='Создать ветвь', style='Primary.TButton', command=apply)
+        create.pack(side='right')
+        create.state(['disabled'])
+        rhs.trace_add('write', lambda *_: create.state(['!disabled' if rhs.get().strip() else 'disabled']))
         Button(actions, text='Отмена', command=dlg.destroy).pack(side='right', padx=6)
         dlg.bind('<Escape>', lambda _: dlg.destroy())
         dlg.bind('<Return>', apply)
         dlg.grab_set()
-        var.focus_set()
+        bound_entry.focus_set()
 
     def make_branch(self, run, var, sign, bound):
         p = run.problem

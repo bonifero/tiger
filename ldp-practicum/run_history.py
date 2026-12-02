@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import tkinter as tk
 from tkinter import ttk
 
+from branch_graph import BranchGraph
 from controls import Button, Card
 from details import expression, format_number, model_text
 from model import Problem
@@ -84,9 +85,14 @@ class History(tk.Frame):
         card = Card(self)
         content = ttk.Panedwindow(card, orient='horizontal')
         content.pack(fill='both', expand=True, padx=12, pady=12)
-        left = tk.Frame(content, bg='white')
+        self.views = ttk.Notebook(content, style='Reference.TNotebook')
+        left = tk.Frame(self.views, bg='white')
+        self.graph = BranchGraph(self.views, self.select_run, self.open_node)
+        self.views.add(left, text='Таблица')
+        self.views.add(self.graph, text='Граф ветвей')
+        self.views.bind('<<NotebookTabChanged>>', lambda e: self.draw_graph())
         right = tk.Frame(content, bg='white')
-        content.add(left, weight=3)
+        content.add(self.views, weight=3)
         content.add(right, weight=2)
         self.list = ttk.Treeview(left, height=3, style='RunHistory.Treeview', columns=('variant', 'status', 'value'), selectmode='browse')
         for col, title, size in [('#0', 'Узел', 80), ('variant', 'Задача', 170), ('status', 'Статус', 120), ('value', 'F', 84)]:
@@ -125,6 +131,7 @@ class History(tk.Frame):
             self.buttons.append(button)
         for shortcut in ('<Control-c>', '<Command-c>'):
             self.list.bind(shortcut, lambda e: self.copy())
+            self.graph.canvas.bind(shortcut, lambda e: self.copy())
 
     def set_scale(self, percent):
         size = max(6, round(11 * percent / 100))
@@ -157,10 +164,30 @@ class History(tk.Frame):
         if item is not None:
             self.list.selection_set(item)
             self.list.see(item)
+        self.draw_graph()
         self.preview()
+
+    def draw_graph(self):
+        if self.views.select() != str(self.graph):
+            return
+        runs = [r for r in self.app.runs if self.list.exists(str(r.id))]
+        self.graph.draw(runs, self.app.fmt, STATUS, self.app.family, int(self.app.zoom.get().strip('%')))
+        selected = self.selected()
+        self.graph.highlight(selected.id if selected else None, reveal=True)
+
+    def select_run(self, run_id):
+        self.list.selection_set(str(run_id))
+        self.list.see(str(run_id))
+        self.preview()
+
+    def open_node(self, run_id):
+        self.select_run(run_id)
+        self.open()
 
     def preview(self):
         selected = self.selected()
+        if self.views.select() == str(self.graph):
+            self.graph.highlight(selected.id if selected else None)
         body = selected.report(self.app.form.get()) if selected else (
             'Нет расчётов с целым планом.' if self.only_integer.get() else 'Здесь появятся модель и результат каждого расчёта.')
         self.text.configure(state='normal')

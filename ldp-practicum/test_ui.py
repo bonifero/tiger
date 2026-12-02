@@ -1,6 +1,7 @@
 """Drive real Tk actions and keep distinct models and answers through branching."""
 import tempfile
 import time
+import tkinter as tk
 from fractions import Fraction
 from pathlib import Path
 from unittest import TestCase
@@ -67,6 +68,76 @@ class UITests(TestCase):
         self.assertEqual(app.value.get(), '—')
         self.assertEqual(app.runs[1].problem.A[0][0], 60)
         self.assertEqual(app.runs[3], leaf)
+
+    def test_manual_branch_bound(self):
+        app = self.app
+        root = self.solve()
+        app.branch_dialog(root)
+        app.update()
+        dialog = next(w for w in app.winfo_children() if isinstance(w, tk.Toplevel))
+        panel = dialog.winfo_children()[0]
+        row, actions = panel.winfo_children()[1:]
+        var, sign, entry = row.winfo_children()
+        create = actions.winfo_children()[0]
+        self.assertEqual(entry.get(), '')
+        self.assertTrue(create.instate(['disabled']))
+        var.current(1)
+        sign.current(1)
+        sign.event_generate('<<ComboboxSelected>>')
+        self.assertEqual(entry.get(), '')
+        entry.insert(0, '34')
+        var.current(0)
+        var.event_generate('<<ComboboxSelected>>')
+        self.assertEqual(entry.get(), '34')
+        create.invoke()
+        child = app.read_problem()
+        self.assertEqual((child.A[-1], child.signs[-1], child.b[-1]), ((1, 0, 0), '>=', 34))
+        self.assertEqual(root.problem.b, (3000, 300))
+
+    def test_graph_nodes_select_open_and_filter(self):
+        app = self.app
+        root = self.solve()
+        app.make_branch(root, 0, '<=', 33)
+        left = self.solve()
+        app.make_branch(root, 0, '>=', 34)
+        right = self.solve()
+        app.navigate('История')
+        h = app.history
+        h.views.select(h.graph)
+        app.update()
+        c = h.graph.canvas
+        self.assertEqual(len(c.find_withtag('edge')), 2)
+        text = [c.itemcget(i, 'text') for i in c.find_withtag('run-1') if c.type(i) == 'text']
+        self.assertIn('267/4', ' '.join(text))
+        self.assertIn('x2 = 135/4', ' '.join(text))
+        left_box = c.coords('box-1')
+        right_box = c.coords('box-2')
+        self.assertGreaterEqual(right_box[0], left_box[2])
+        self.assertLess(c.coords('box-0')[3], left_box[1])
+        c.xview_moveto(0)
+        c.yview_moveto(1)
+        x = round(left_box[0] + 8 - c.canvasx(0))
+        y = round(left_box[1] + 8 - c.canvasy(0))
+        c.event_generate('<Motion>', x=x, y=y)
+        c.event_generate('<ButtonPress-1>', x=x, y=y, time=100)
+        c.event_generate('<ButtonRelease-1>', x=x, y=y, time=110)
+        app.update()
+        self.assertIs(h.selected(), left)
+        self.assertIn('267/4', h.text.get('1.0', 'end'))
+        c.event_generate('<ButtonPress-1>', x=x, y=y, time=180)
+        c.event_generate('<ButtonRelease-1>', x=x, y=y, time=190)
+        app.update()
+        self.assertEqual(app.page, 'Решение')
+        self.assertIs(app.answer, left)
+        app.navigate('История')
+        h.only_integer.set(True)
+        h.refresh()
+        self.assertFalse(c.find_withtag('run-0'))
+        self.assertTrue(c.find_withtag('run-2'))
+        self.assertIs(h.selected(), right)
+        self.assertFalse(c.find_withtag('edge'))
+        h.views.select(0)
+        self.assertIs(h.selected(), right)
 
     def test_step_stop_and_restart(self):
         app = self.app
