@@ -2,7 +2,16 @@
 from pathlib import Path
 import sys
 
-from formats import load
+from formats import load, save
+
+if not getattr(sys, 'frozen', False):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from practicum_common.catalog import Catalog
+
+
+def catalog(directory=None):
+    return Catalog(variants_directory() if directory is None else directory,
+                   load, save, lambda problem: problem.name)
 
 
 def variants_directory():
@@ -10,7 +19,7 @@ def variants_directory():
     return base.resolve().parent / 'variants'
 
 
-def load_variants(directory):
+def load_variants(directory, *, allow_empty=False):
     """Validate the entire catalogue before replacing the UI's current list."""
     directory = Path(directory)
     if not directory.is_dir():
@@ -21,7 +30,7 @@ def load_variants(directory):
                        key=lambda p: (p.name.casefold(), p.name))
     except OSError as error:
         raise ValueError(f'Не удалось прочитать папку: {directory}') from error
-    if not paths:
+    if not paths and not allow_empty:
         raise ValueError(f'В папке нет JSON-файлов вариантов: {directory}')
     variants = {}
     for path in paths:

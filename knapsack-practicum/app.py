@@ -14,7 +14,8 @@ from dataclasses import replace
 from model import Problem, parse_number, fmt_number
 from lesson import Lesson
 from formats import load, save
-from variant_files import load_variants, variants_directory
+from variant_files import load_variants, variants_directory, catalog
+from practicum_common.description import DescriptionBlock, DescriptionWindow
 from controls import Button, Combobox, Card, CONTROL_FONT_SIZE, install as install_controls
 
 TITLE = 'Рюкзак · Практикум'
@@ -522,6 +523,7 @@ class App(tk.Tk):
         self.answer_grid = None
         self.editor_grid = None
         self._pending_editor = None
+        self.teacher_window = None
         self._style()
         self._build_shell()
         self.protocol('WM_DELETE_WINDOW', self.close)
@@ -531,7 +533,7 @@ class App(tk.Tk):
         self.variants = {}
         catalog_error = None
         try:
-            self.variants = load_variants(self.variants_dir)
+            self.variants = load_variants(self.variants_dir, allow_empty=True)
         except ValueError as exc:
             catalog_error = str(exc)
         initial = next(iter(self.variants.values()),
@@ -629,7 +631,8 @@ class App(tk.Tk):
             button.pack(side='left')
             self.nav_buttons.append(button)
         zoom_box = tk.Frame(self.header, bg=WHITE)
-        zoom_box.pack(side='right', padx=24)
+        zoom_box.pack(side='right', padx=(12, 20))
+        Button(self.header, text='Преподавателю', command=self.open_teacher).pack(side='right')
         self._label(zoom_box, 'Таблица', size=CONTROL_FONT_SIZE, color=MUTED).pack(side='left', padx=(0, 10))
         zoom = Combobox(zoom_box, textvariable=self.zoom, values=['80%', '100%', '120%', '140%'],
                         state='readonly', width=5)
@@ -764,12 +767,16 @@ class App(tk.Tk):
                style='Danger.TButton').pack(side='left', padx=(8, 0))
         Button(picker, text='Открыть JSON', command=self.open_file).pack(side='right')
         Button(picker, text='Сохранить', command=self.save_file).pack(side='right', padx=8)
+        self.description_block = DescriptionBlock(self.content,
+            lambda: (self.name_var.get(), self.description), Button=Button)
+        self.description_block.pack(fill='x', pady=(0, 12))
+        self.description_block.refresh()
         layout = tk.Frame(self.content, bg=BG)
         layout.pack(fill='both', expand=True)
         layout.columnconfigure(0, weight=1)
         layout.rowconfigure(0, weight=1)
         left, inner = self._card(layout)
-        left.grid(row=0, column=0, sticky='nsew', padx=(0, 16))
+        left.grid(row=0, column=0, sticky='nsew')
         inner.rowconfigure(4, weight=1)
         inner.columnconfigure(0, weight=1)
         title_row = tk.Frame(inner, bg=WHITE)
@@ -804,10 +811,6 @@ class App(tk.Tk):
         footnote = 'Стрелки — переход  ·  Tab — следующая ячейка  ·  Ctrl/Cmd+V — вставить таблицу'
         self._label(inner, footnote, size=9, color=MUTED, anchor='w',
                     wraplength=760, justify='left').grid(row=5, column=0, sticky='ew', pady=(6, 0))
-        side = tk.Frame(layout, bg=BG, width=240 if self.compact else 280)
-        side.grid(row=0, column=1, sticky='ns')
-        side.grid_propagate(False)
-        self._editor_side(side)
         self._footer_message()
         self.begin_button = Button(self.footer,
             text='Продолжить практикум  →' if self.lesson else 'Начать практикум  →',
@@ -825,27 +828,6 @@ class App(tk.Tk):
                                     on_change=self.mark_dirty, font_family=self.family,
                                     font_size=self.table_font_size)
         self.editor_grid.grid(row=4, column=0, sticky='nsew')
-
-    def _editor_side(self, parent):
-        outer, card = self._card(parent)
-        outer.pack(fill='both', expand=True)
-        self._label(card, 'О ВАРИАНТЕ', size=8, bold=True, color=MUTED).pack(anchor='w')
-        self._label(card, textvariable=self.name_var, size=13, bold=True, wraplength=210 if self.compact else 240,
-                    justify='left', anchor='w').pack(fill='x', pady=(10, 12))
-        description = self.description or 'Задайте число типов грузов, доступный ресурс и ценность каждого количества.'
-        text = tk.Text(card, bg=WHITE, fg=MUTED, relief='flat', bd=0, wrap='word',
-                       font=(self.family, 10), height=5, width=20, highlightthickness=0,
-                       padx=0, pady=0, cursor='arrow', takefocus=0)
-        text.pack(fill='both', expand=True)
-        text.insert('1.0', description)
-        text.configure(state='disabled')
-        Button(card, text='Полное описание ↗', command=self.open_description).pack(fill='x', pady=(12, 14))
-        tk.Frame(card, bg=LINE, height=1).pack(fill='x')
-        self._label(card, 'Ограничение ресурса', size=9, color=MUTED).pack(anchor='w', pady=(14, 8))
-        self._label(card, 'Σ aⱼ · xⱼ ≤ B', size=17, color=BLUE).pack(anchor='w')
-        self._label(card, 'F(x) — ценность всего набора из x единиц.', size=9,
-                    color=MUTED, wraplength=210 if self.compact else 240,
-                    justify='left', anchor='w').pack(fill='x', pady=(10, 0))
 
     @staticmethod
     def _integer(raw, label, minimum, maximum):
@@ -951,13 +933,25 @@ class App(tk.Tk):
 
     def refresh_presets(self):
         try:
-            variants = load_variants(self.variants_dir)
+            variants = load_variants(self.variants_dir, allow_empty=True)
         except ValueError as exc:
             self._message(f'Не удалось загрузить варианты: {exc}', error=True)
             return False
         self.variants = variants
-        self.preset_box.configure(values=list(variants))
+        if self.screen == 'editor' and self.preset_box.winfo_exists():
+            self.preset_box.configure(values=list(variants))
         return True
+
+    def open_teacher(self):
+        if self.teacher_window is not None and self.teacher_window.winfo_exists():
+            self.teacher_window.lift()
+            return
+        from practicum_common.variant_manager import VariantManager
+        from teacher import VariantEditor, blank_variant
+        self.teacher_window = VariantManager(self, lab='Лабораторная № 3 · Загрузка рюкзака',
+            catalog=catalog(self.variants_dir),
+            editor_factory=lambda parent, changed: VariantEditor(parent, changed, DataGrid),
+            new_data=blank_variant, on_catalog_change=self.refresh_presets, Button=Button, Card=Card)
 
     def choose_preset(self, _event=None):
         label = self.preset_var.get()
@@ -1366,27 +1360,7 @@ class App(tk.Tk):
         return window
 
     def open_description(self):
-        window = tk.Toplevel(self)
-        window.title('Условие и примечания · Рюкзак')
-        window.geometry('760x520')
-        window.minsize(520, 350)
-        window.configure(bg=WHITE)
-        window.transient(self)
-        self._label(window, self.name_var.get(), size=19, bold=True,
-                    wraplength=680, justify='left').pack(anchor='w', padx=24, pady=(24, 15))
-        frame = tk.Frame(window, bg=WHITE)
-        frame.pack(fill='both', expand=True, padx=24)
-        text = tk.Text(frame, wrap='word', font=(self.family, self.font_size + 1),
-                       bg=WHITE, fg=INK, bd=0, relief='flat', highlightthickness=0, padx=0, pady=0)
-        scroll = ttk.Scrollbar(frame, command=text.yview)
-        scroll.pack(side='right', fill='y')
-        text.configure(yscrollcommand=scroll.set)
-        text.pack(fill='both', expand=True)
-        text.insert('1.0', self.description or 'Для этой задачи описание не задано.')
-        text.configure(state='disabled')
-        Button(window, text='Закрыть', command=window.destroy).pack(anchor='e', padx=24, pady=20)
-        window.bind('<Escape>', lambda e: window.destroy())
-        return window
+        return DescriptionWindow(self, self.name_var.get(), self.description, Button=Button)
 
     def open_source(self):
         p = self.problem
@@ -1394,9 +1368,11 @@ class App(tk.Tk):
         rows = [[self._item_name(i), str(p.weights[i]), str(len(vals) - 1),
                  *[fmt_number(v) for v in vals], *[None] * (length - len(vals))]
                 for i, vals in enumerate(p.values)]
-        return self._table_window(p.name, f'Ёмкость B = {p.capacity}. {p.description}',
+        window = self._table_window(p.name, f'Ёмкость B = {p.capacity}.',
             ['Груз', 'Вес a', 'Лимит', *[f'F({x})' for x in range(length)]], rows,
             [200, 85, 85] + [90] * length)
+        Button(window, text='Описание задачи ↗', command=self.open_description).pack(side='bottom', pady=8)
+        return window
 
     def open_selected_review(self):
         selection = self.review_list.curselection()
@@ -1596,6 +1572,9 @@ class App(tk.Tk):
         super().destroy()
 
     def close(self):
+        if self.teacher_window is not None and self.teacher_window.winfo_exists():
+            if not self.teacher_window.request_close():
+                return
         if self.screen == 'editor':
             self.editor_grid.commit()
         if self.dirty or (self.lesson and self.lesson.phase != 'done'):

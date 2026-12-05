@@ -27,8 +27,11 @@ class Problem:
     sense: str='max'
     name: str='Новая задача'
     variable_names: tuple=()
+    description: str=''
 
     def __post_init__(self):
+        if not isinstance(self.description, str):
+            raise ValueError('Описание задачи должно быть текстом.')
         object.__setattr__(self,'c',tuple(map(number,self.c)))
         object.__setattr__(self,'A',tuple(tuple(map(number,r)) for r in self.A))
         object.__setattr__(self,'b',tuple(map(number,self.b)))

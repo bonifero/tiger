@@ -18,7 +18,7 @@ SIGN_CODES = {sign: str(code) for code, sign in SIGNS.items()}
 def as_dict(p):
     return dict(version=1, name=p.name, c=list(map(str, p.c)),
                 A=[list(map(str, row)) for row in p.A], b=list(map(str, p.b)),
-                signs=p.signs, sense=p.sense, variable_names=p.names)
+                signs=p.signs, sense=p.sense, variable_names=p.names, description=p.description)
 
 
 def from_dict(d):
@@ -35,7 +35,7 @@ def from_dict(d):
         raise ValueError('Название задачи должно быть строкой.')
     try:
         return Problem(d['c'], d['A'], d['b'], d['signs'], d.get('sense', 'max'),
-                       d.get('name', 'Задача'), names)
+                       d.get('name', 'Задача'), names, d.get('description', ''))
     except TypeError as exc:
         raise ValueError('Коэффициенты модели должны быть заданы массивами чисел.') from exc
 
@@ -101,6 +101,10 @@ def _read_ini(path):
     default_sign = task.get('Default Sign', '0')
     if default_sign not in signs:
         raise ValueError('Неизвестный знак ограничения в поле Default Sign.')
+    try:
+        description = json.loads(conf.get('Description', 'Text', fallback='""'))
+    except json.JSONDecodeError as error:
+        raise ValueError('Не удалось прочитать описание задачи в INI.') from error
     matrix = conf['Condition array']
     p = Problem(
         [conf['Aim function'].get(str(j), '0') for j in range(1, n + 1)],
@@ -108,7 +112,7 @@ def _read_ini(path):
          for i in range(1, m + 1)],
         [conf['Limit vector'].get(str(i), '0') for i in range(1, m + 1)],
         [_ini_enum(conf, 'Limit signs', str(i), signs, default_sign) for i in range(1, m + 1)],
-        sense, path.stem, index_names(sizes),
+        sense, path.stem, index_names(sizes), description,
     )
     number_format = _ini_enum(conf, 'Task parameters', 'NumKind',
                               {'frkReal': 'Десятичные', 'frkFrac': 'Дроби'}, 'frkFrac')
@@ -160,6 +164,7 @@ def _write_ini(p, integer, integer_goal, number_format, by_step):
         'NumKind': 'frkReal' if number_format == 'Десятичные' else 'frkFrac', 'Variables': str(len(p.c)), 'Conditions': str(len(p.b)), 'Default Sign': '0',
     }
     conf['Debug and Log'] = {'By Step': str(by_step)}
+    conf['Description'] = {'Text': json.dumps(p.description, ensure_ascii=False)}
     if number_format == 'Смешанные':
         conf['Display'] = {'Mixed fractions': 'True'}
     conf['Variable kinds'] = {'0': 'vkdInt' if integer_goal else 'vkdReal'}

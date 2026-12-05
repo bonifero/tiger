@@ -48,6 +48,8 @@ def expression(coefficients, names):
 
 def model_text(problem, integer=False, goal=False):
     lines = [problem.name, '', f'F = {expression(problem.c, problem.names)} → {problem.sense}', '']
+    if problem.description:
+        lines[2:2] = [problem.description, '']
     for row, sign, rhs in zip(problem.A, problem.signs, problem.b):
         lines.append(f'{expression(row, problem.names)} {SIGNS.get(sign, sign)} {rhs}')
     domain = 'ℤ' if integer else 'ℝ'

@@ -1,6 +1,7 @@
 """Build the offline desktop application for the host operating system."""
 from pathlib import Path
 import sys
+import shutil
 
 
 ROOT = Path(__file__).resolve().parent
@@ -20,10 +21,13 @@ def main():
     mode = '--onedir' if sys.platform == 'darwin' else '--onefile'
     PyInstaller.__main__.run([
         '--noconfirm', '--clean', mode, '--windowed', '--name', NAME,
-        '--distpath', str(dist), '--workpath', str(work), '--specpath', str(work),
+        '--paths', str(ROOT.parent), '--distpath', str(dist), '--workpath', str(work), '--specpath', str(work),
         str(ROOT / 'app.py'),
     ])
     suffix = {'darwin': '.app', 'win32': '.exe'}.get(sys.platform, '')
+    variants = dist / (NAME + '.app') / 'Contents' / 'Resources' / 'variants' if sys.platform == 'darwin' else dist / 'variants'
+    shutil.copytree(ROOT / 'variants', variants, dirs_exist_ok=True)
+    shutil.copy2(ROOT / 'README.md', dist / 'README.md')
     print('Built:', dist / (NAME + suffix))
 
 

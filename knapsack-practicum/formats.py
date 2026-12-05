@@ -66,6 +66,8 @@ def save(path, problem):
     if not destination.suffix:
         destination = destination.with_suffix(".json")
     payload = json.dumps(to_dict(problem), ensure_ascii=False, indent=2) + "\n"
+    if len(payload.encode("utf-8")) > MAX_FILE_BYTES:
+        raise ValueError("Файл слишком велик: допустимо не более 2 МиБ. Сократите описание задачи.")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,

@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import font as tkfont, messagebox, ttk
 
 from model import Problem, number
+from controls import Button
 
 
 SIGNS = {'<=': '≤', '>=': '≥', '=': '=', '<': '<', '>': '>'}
@@ -13,7 +14,7 @@ WHITE, INK, MUTED, LINE, BLUE = '#ffffff', '#17243b', '#68768b', '#e2e8f1', '#31
 class ModelEditor(tk.Frame):
     """Dimension controls and a scrollable table, followed by its objective row F."""
 
-    def __init__(self, parent, on_change):
+    def __init__(self, parent, on_change, *, style_name='LPMatrix.Treeview'):
         super().__init__(parent, bg=WHITE)
         self.on_change = on_change
         self.enabled = True
@@ -24,7 +25,7 @@ class ModelEditor(tk.Frame):
         self.percent = 100
         self.family = getattr(self._root(), 'family', tkfont.nametofont('TkDefaultFont').actual('family'))
         self.style = ttk.Style(self)
-        self.style_name = 'LPMatrix.Treeview'
+        self.style_name = style_name
         self.style.configure(self.style_name, background=WHITE, foreground=INK,
                              fieldbackground=WHITE, borderwidth=0, relief='flat')
         self.style.map(self.style_name, background=[('selected', '#e6eeff')],
@@ -48,8 +49,8 @@ class ModelEditor(tk.Frame):
             spin.bind('<Return>', self._apply_dimensions)
             spin.bind('<FocusOut>', self._apply_dimensions)
             self.controls.append(spin)
-        self.plus = ttk.Button(actions, width=0, text='+ Строка', command=self.add_row)
-        self.minus = ttk.Button(actions, width=0, text='Удалить строку', command=self.remove_row)
+        self.plus = Button(actions, width=0, text='+ Строка', command=self.add_row)
+        self.minus = Button(actions, width=0, text='Удалить строку', command=self.remove_row)
         for button in (self.plus, self.minus):
             button.pack(side='left', padx=(0, 5))
 
@@ -80,6 +81,7 @@ class ModelEditor(tk.Frame):
         self.set_problem(Problem([0], [[0]], [0], ['<=']))
 
     def set_problem(self, problem):
+        self.description = problem.description
         self._close_field()
         self.names = list(problem.names)
         self.custom_names = bool(problem.variable_names)
@@ -91,7 +93,7 @@ class ModelEditor(tk.Frame):
         self.table.xview_moveto(0)
         self.table.yview_moveto(0)
 
-    def get_problem(self, name, sense):
+    def get_problem(self, name, sense, *, description=None):
         self._apply_dimensions()
         def numeric(row, col):
             try:
@@ -108,7 +110,8 @@ class ModelEditor(tk.Frame):
                        [[numeric(i, j) for j in range(count)] for i in range(goal_row)],
                        [numeric(i, count + 1) for i in range(goal_row)],
                        [ASCII_SIGN[row[count]] for row in self.rows[:-1]],
-                       sense, name, tuple(self.names) if self.custom_names else ())
+                       sense, name, tuple(self.names) if self.custom_names else (),
+                       self.description if description is None else description)
 
     def set_scale(self, percent):
         self.percent = int(percent)
