@@ -2,7 +2,7 @@
 answers never reveal the correct value in the error text; use Lesson.hint()."""
 from math import lcm
 
-from number_format import answer_text, calculation_text, rounded_answer, vector_text
+from number_format import answer_text, calculation_text, editable_number, rounded_answer, vector_text
 from solver import prepare_lp_matrix, saddle_point, solve_mixed
 
 
@@ -12,7 +12,7 @@ PHASE_TITLES = {
     'saddle': 'Седловая точка',
     'pure': 'Оптимальные чистые стратегии',
     'solve': 'Вспомогательные задачи ЛП',
-    'value': 'Цена рабочей игры',
+    'value': 'Цена матрицы для ЛП',
     'prob_a': 'Вероятности игрока А',
     'prob_b': 'Вероятности игрока B',
     'done': 'Решение завершено',
@@ -67,7 +67,7 @@ class Lesson:
             'saddle': 'Ответ о седловой точке принят.',
             'pure': 'Чистые стратегии приняты.',
             'solve': 'Вспомогательные задачи линейного программирования решены.',
-            'value': 'Цена рабочей игры принята.',
+            'value': 'Цена матрицы для ЛП принята.',
             'prob_a': 'Вероятности игрока А приняты.',
             'prob_b': 'Вероятности игрока B приняты.',
         }.get(previous_phase, 'Ответ принят.'))
@@ -102,9 +102,8 @@ class Lesson:
             self.phase = 'value'
             return
         if self.phase == 'value':
-            if not matches_vector(answer, (self.solution.value, self.solution.value)):
-                raise ValueError('ν = ν* − c, где ν* = 1/Lmin — цена игры со сдвинутой матрицей, c — сдвиг.')
-            self.value = self.solution.value / self.multiplier
+            if not matches_vector(answer, (self.solution.lp_value,) * 2):
+                raise ValueError('Цена матрицы для ЛП равна 1/Lmin = 1/Lmax.')
             self.phase = 'prob_a'
             return
         if self.phase == 'prob_a':
@@ -115,6 +114,7 @@ class Lesson:
         if self.phase == 'prob_b':
             if not matches_vector(answer, self.solution.q):
                 raise ValueError('qⱼ = yⱼ·ν*. Вероятности неотрицательны и в сумме равны 1.')
+            self.value = self.solution.value / self.multiplier
             self.phase = 'done'
             return
         raise ValueError('Решение уже завершено.')
@@ -137,12 +137,29 @@ class Lesson:
             return f'Подходят строки № {rows} и столбцы № {cols}. Цена игры равна α = β = {answer_text(self.saddle.alpha)}.'
         if self.phase == 'value':
             s = self.solution
-            nu_star = 1 / s.lmin
-            return (f'Lmin = Σxᵢ = {calculation_text(s.lmin)}; Lmax = Σyⱼ = {calculation_text(s.lmax)}. '
-                    f'1/Lmin = {answer_text(nu_star)}. Цена рабочей игры равна '
-                    f'1/Lmin − c = {answer_text(s.value)}.')
+            x_sum = ' + '.join(editable_number(x) for x in s.x)
+            y_sum = ' + '.join(editable_number(y) for y in s.y)
+            total = editable_number(s.lmin)
+            divisor = f'({total})' if '/' in total else total
+            lp_price = editable_number(s.lp_value)
+            if s.shift:
+                minimum = min(min(row) for row in self.working_matrix)
+                shift = editable_number(s.shift)
+                shift_note = (f'Перед решением к каждой клетке прибавили c = {shift}, '
+                              f'чтобы наименьший выигрыш вырос с {editable_number(minimum)} до 1. '
+                              f'Шаг 05 спрашивает цену с этой прибавкой. Сдвиг вычитается на шаге 07.')
+            else:
+                shift_note = 'Все выигрыши уже положительны, поэтому сдвиг c = 0.'
+            return (f'1. Сложите точные значения x для игрока А и y для игрока B.\n'
+                    f'Lmin = Σxᵢ = {x_sum} = {total}.\n'
+                    f'Lmax = Σyⱼ = {y_sum} = {editable_number(s.lmax)}.\n\n'
+                    f'2. Найдите цену матрицы для ЛП.\n'
+                    f'ν* = 1/Lmin = 1/Lmax = 1 ÷ {divisor} = {lp_price}.\n\n'
+                    f'{shift_note}\n\nВ оба поля введите {answer_text(s.lp_value)}.')
         if self.phase == 'prob_a':
-            return f'Умножьте каждое xᵢ на цену рабочей игры с учётом сдвига (1/Lmin): p = {vector_text(self.solution.p)}.'
+            return (f'pᵢ = xᵢ × ν*. Умножьте каждое xᵢ на цену с шага 05 '
+                    f'(ν* = {editable_number(self.solution.lp_value)}). p = {vector_text(self.solution.p)}.')
         if self.phase == 'prob_b':
-            return f'Умножьте каждое yⱼ на цену рабочей игры с учётом сдвига (1/Lmax): q = {vector_text(self.solution.q)}.'
+            return (f'qⱼ = yⱼ × ν*. Умножьте каждое yⱼ на цену с шага 05 '
+                    f'(ν* = {editable_number(self.solution.lp_value)}). q = {vector_text(self.solution.q)}.')
         return 'Следуйте инструкции текущего этапа.'

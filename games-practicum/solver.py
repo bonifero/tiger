@@ -156,6 +156,10 @@ class GameSolution:
     lmin: object
     lmax: object
 
+    @property
+    def lp_value(self):
+        return 1 / self.lmin
+
 
 def prepare_lp_matrix(matrix):
     """Вернуть сдвиг и положительную матрицу для обеих задач ЛП."""

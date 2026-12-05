@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
-from number_format import answer_text, calculation_text, editable_number, vector_text
+from number_format import answer_text, calculation_text, editable_number, rounded_answer, vector_text
 from solver import number
 from lesson import Lesson, PHASE_TITLES
 from presets import PRESETS
@@ -664,9 +664,8 @@ class App:
                     f'y = {vector_text(s.y, calculation_text)}')
             if not s.shift:
                 info += '\nСдвиг c = 0'
-            if lsn.value is not None and scaled:
-                info += (f'\nЦена рабочей игры: {answer_text(s.value)}'
-                         f'\nЦена исходной игры: {calculation_text(s.value)} / {lsn.multiplier} ≈ {answer_text(lsn.value)}')
+            if phase in ('prob_a', 'prob_b'):
+                info += f'\nЦена с шага 05: {calculation_text(s.lp_value)}'
             label(self.question, info, size=10, bg='#edf4ff', color=INK, justify='left', anchor='w',
                   padx=10, pady=10, wraplength=300).pack(anchor='w', fill='x', pady=(0, 12))
         self._build_input(phase)
@@ -686,7 +685,7 @@ class App:
             'saddle': 'Есть ли у игры седловая точка?',
             'pure': 'Выберите строку и столбец седловой точки.',
             'solve': 'Выполните расчёт симплекс-методом.',
-            'value': 'Введите максимальный выигрыш и минимальный проигрыш для рабочей матрицы до сдвига.',
+            'value': 'Введите максимальный выигрыш и минимальный проигрыш для матрицы, по которой решались задачи ЛП.',
             'prob_a': 'Введите вероятности стратегий игрока А.',
             'prob_b': 'Введите вероятности стратегий игрока B.',
             'done': 'Решение зафиксировано. Можно начать новую задачу.',
@@ -725,7 +724,9 @@ class App:
                 'prob_a': lsn.game.row_labels,
                 'prob_b': lsn.game.col_labels,
             }[phase]
-            label(self.question, 'Точная дробь или число, округлённое до 4 знаков.',
+            instruction = ('Используйте точные x и y. Введите точную дробь или округлите ответ до 4 знаков.'
+                           if phase == 'value' else 'Точная дробь или число, округлённое до 4 знаков.')
+            label(self.question, instruction,
                   size=10, color=MUTED, wraplength=280, justify='left').pack(anchor='w')
             self.answer_entries = []
             for name in labels:
@@ -737,7 +738,17 @@ class App:
                        command=self.check).pack(fill='x', pady=(14, 8))
         elif phase == 'done':
             if lsn.solution:
-                summary = (f'Цена игры ν = {answer_text(lsn.value)}\n'
+                s = lsn.solution
+                price = editable_number(s.lp_value)
+                if s.shift:
+                    price += f' − {editable_number(s.shift)}'
+                if lsn.multiplier != 1:
+                    price = f'({price}) ÷ {lsn.multiplier}'
+                if s.shift or lsn.multiplier != 1:
+                    price += f' = {editable_number(lsn.value)}'
+                if lsn.value != rounded_answer(lsn.value):
+                    price += f' ≈ {answer_text(lsn.value)}'
+                summary = (f'Цена исходной игры ν = {price}\n'
                            f'p = {vector_text(lsn.solution.p)}\n'
                            f'q = {vector_text(lsn.solution.q)}')
             else:

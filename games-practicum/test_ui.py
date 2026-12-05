@@ -90,7 +90,7 @@ class RenderingTests(unittest.TestCase):
                     if phase == 'pure':
                         answer = (s.rows[0], s.cols[0])
                     elif phase == 'value':
-                        answer = (lesson.solution.value,) * 2
+                        answer = (lesson.solution.lp_value,) * 2
                     elif phase in ('prob_a', 'prob_b'):
                         answer = lesson.solution.p if phase == 'prob_a' else lesson.solution.q
                     else:
@@ -162,10 +162,10 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(app.lesson.errors, 2)
         app.hint_button.invoke()
         self.assertIn('4,5714', app.hint_label.cget('text'))
-        enter(app.answer_entries[1], str(app.lesson.solution.value))
+        enter(app.answer_entries[1], str(app.lesson.solution.lp_value))
         app.check()
         self.assertEqual(app.lesson.phase, 'prob_a')
-        self.assertEqual(app.lesson.value, Q(16, 35))
+        self.assertIsNone(app.lesson.value)
 
         # --- prob_a
         self.assertEqual(len(app.answer_entries), 3)
@@ -186,6 +186,7 @@ class RenderingTests(unittest.TestCase):
         app.check()
         self.assertEqual(app.lesson.phase, 'done')
         self.assertEqual(app.lesson.errors, 3)
+        self.assertEqual(app.lesson.value, Q(16, 35))
 
         # --- done screen shows the final summary; a fresh setup resets cleanly.
         summary_texts = [w.cget('text') for w in app.question.winfo_children()
@@ -249,9 +250,21 @@ class RenderingTests(unittest.TestCase):
         app.shift_toggle.invoke()
         enter(app.answer_entries[1], '0,5')
         app.check()
+        self.assertEqual(app.lesson.phase, 'value')
+        app.hint_button.invoke()
+        self.assertIn('В оба поля введите 2,5.', app.hint_label.cget('text'))
+        for field in app.answer_entries:
+            enter(field, '2,5')
+        app.check()
         self.assertEqual(app.lesson.phase, 'prob_a')
-        self.assertEqual(app.lesson.value, Q(1, 20))
         self.assertEqual(shown(), [['2', '3'], ['4', '1']])
+        for vector in (app.lesson.solution.p, app.lesson.solution.q):
+            for entry, value in zip(app.answer_entries, vector):
+                enter(entry, str(value))
+            app.check()
+        self.assertEqual(app.lesson.value, Q(1, 20))
+        self.assertTrue(any('(2,5 − 2) ÷ 10 = 0,05' in w.cget('text')
+                            for w in app.question.winfo_children() if isinstance(w, tk.Label)))
 
     def test_wrong_saddle_answer_is_rejected(self):
         app = self.app
