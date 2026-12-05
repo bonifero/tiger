@@ -575,6 +575,9 @@ class App:
         self.notebook.add(desctab, text='Описание')
         self.notebook.add(historytab, text='Журнал')
         self.displayed_matrix = None
+        self.before_shift = tk.BooleanVar(self.table, value=False)
+        self.shift_toggle = ttk.Checkbutton(self.table, text='Показать матрицу до сдвига',
+                                            variable=self.before_shift, command=self.update_lesson_matrix)
         label(desctab, self.lesson.game.description or 'Описание не задано.', size=12, bg='white',
               wraplength=560, justify='left', anchor='nw', padx=20, pady=20).pack(anchor='nw', fill='both', expand=True)
         self.log = tk.Text(historytab, bg='white', fg=INK, font=(FONT, 11), wrap='word', relief='flat', padx=15, pady=15)
@@ -602,20 +605,35 @@ class App:
                 label(frame, calculation_text(matrix[i][j]), padx=10, pady=9).grid(row=i + 1, column=j + 1, sticky='nsew')
         self.table.resize(self.zoom)
 
-    def refresh(self):
+    def update_lesson_matrix(self):
         lsn = self.lesson
-        phase = lsn.phase
-        scaled = lsn.multiplier != 1 and (phase == 'solve' or lsn.solution is not None)
+        using_lp = lsn.phase == 'solve' or lsn.solution is not None
+        scaled = using_lp and lsn.multiplier != 1
         matrix = lsn.working_matrix if scaled else lsn.matrix
+        title = f'Матрица × {lsn.multiplier}' if scaled else 'Матрица'
+        if using_lp and lsn.shift:
+            self.shift_toggle.grid(row=2, column=0, sticky='w', padx=8, pady=4)
+            if self.before_shift.get():
+                title = 'Матрица до сдвига'
+            else:
+                matrix = lsn.lp_matrix
+                title = 'Матрица для ЛП'
         if matrix is not self.displayed_matrix:
             for widget in self.table.cells.winfo_children():
                 widget.destroy()
             self.draw_matrix(self.table.cells, lsn.game, matrix)
             self.displayed_matrix = matrix
-            self.notebook.tab(self.table, text=f'Матрица × {lsn.multiplier}' if scaled else 'Матрица')
+        self.notebook.tab(self.table, text=title)
+
+    def refresh(self):
+        lsn = self.lesson
+        phase = lsn.phase
+        using_lp = phase == 'solve' or lsn.solution is not None
+        scaled = using_lp and lsn.multiplier != 1
+        self.update_lesson_matrix()
         alpha = '—' if phase == 'alpha' else calculation_text(lsn.saddle.alpha)
         beta = '—' if phase in ('alpha', 'beta') else calculation_text(lsn.saddle.beta)
-        origin = ' (исх.)' if scaled else ''
+        origin = ' (исх.)' if scaled or (using_lp and lsn.shift) else ''
         self.alpha_label.configure(text=f'Нижняя цена{origin}\nα = {alpha}')
         self.beta_label.configure(text=f'Верхняя цена{origin}\nβ = {beta}')
         self.activate_nav(lsn.step)
@@ -636,11 +654,16 @@ class App:
         if scaled:
             label(self.question, f'Рабочая матрица = исходная × {lsn.multiplier}.', size=10,
                   wraplength=300, justify='left').pack(anchor='w', pady=(0, 8))
+        if using_lp and lsn.shift:
+            label(self.question, f'Сдвиг c = {calculation_text(lsn.shift)}. Для ЛП к каждому элементу '
+                  'рабочей матрицы прибавлен c.', size=10, wraplength=300,
+                  justify='left').pack(anchor='w', pady=(0, 8))
         if lsn.solution:
             s = lsn.solution
             info = (f'x = {vector_text(s.x, calculation_text)}\n'
-                    f'y = {vector_text(s.y, calculation_text)}\n'
-                    f'Сдвиг c = {calculation_text(s.shift)}')
+                    f'y = {vector_text(s.y, calculation_text)}')
+            if not s.shift:
+                info += '\nСдвиг c = 0'
             if lsn.value is not None and scaled:
                 info += (f'\nЦена рабочей игры: {answer_text(s.value)}'
                          f'\nЦена исходной игры: {calculation_text(s.value)} / {lsn.multiplier} ≈ {answer_text(lsn.value)}')
@@ -663,7 +686,7 @@ class App:
             'saddle': 'Есть ли у игры седловая точка?',
             'pure': 'Выберите строку и столбец седловой точки.',
             'solve': 'Выполните расчёт симплекс-методом.',
-            'value': 'Введите максимальный выигрыш и минимальный проигрыш для рабочей матрицы.',
+            'value': 'Введите максимальный выигрыш и минимальный проигрыш для рабочей матрицы до сдвига.',
             'prob_a': 'Введите вероятности стратегий игрока А.',
             'prob_b': 'Введите вероятности стратегий игрока B.',
             'done': 'Решение зафиксировано. Можно начать новую задачу.',
@@ -713,13 +736,16 @@ class App:
             ttk.Button(self.question, text='Проверить ответ', style='Primary.TButton',
                        command=self.check).pack(fill='x', pady=(14, 8))
         elif phase == 'done':
-            lsn2 = lsn
-            if lsn2.solution:
-                summary = (f'Цена игры ν = {answer_text(lsn2.value)}\n'
-                           f'p = {vector_text(lsn2.solution.p)}\n'
-                           f'q = {vector_text(lsn2.solution.q)}')
+            if lsn.solution:
+                summary = (f'Цена игры ν = {answer_text(lsn.value)}\n'
+                           f'p = {vector_text(lsn.solution.p)}\n'
+                           f'q = {vector_text(lsn.solution.q)}')
             else:
-                summary = f'Седловая точка, цена игры = {answer_text(lsn2.value)}.'
+                row, col = lsn.pure_choice
+                summary = (f'Седловая точка ({row + 1}, {col + 1})\n'
+                           f'Игрок А — {lsn.game.row_labels[row]}\n'
+                           f'Игрок B — {lsn.game.col_labels[col]}\n'
+                           f'Цена игры ν = {answer_text(lsn.value)}')
             label(self.question, summary, size=11, bg='#edf9f3', color=GREEN, justify='left', anchor='w',
                   padx=10, pady=10, wraplength=280).pack(anchor='w', fill='x', pady=(0, 10))
             ttk.Button(self.question, text='Решить другую задачу', style='Primary.TButton',

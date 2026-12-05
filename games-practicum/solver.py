@@ -157,12 +157,17 @@ class GameSolution:
     lmax: object
 
 
+def prepare_lp_matrix(matrix):
+    """Вернуть сдвиг и положительную матрицу для обеих задач ЛП."""
+    lo = min(v for row in matrix for v in row)
+    shift = Q(0) if lo > 0 else Q(1) - lo
+    return shift, tuple(tuple(v + shift for v in row) for row in matrix)
+
+
 def solve_mixed(matrix):
     """Решение матричной игры в смешанных стратегиях через пару двойственных ЛП."""
     m, n = len(matrix), len(matrix[0])
-    lo = min(v for row in matrix for v in row)
-    shift = Q(0) if lo > 0 else Q(1) - lo
-    shifted = tuple(tuple(v + shift for v in row) for row in matrix)
+    shift, shifted = prepare_lp_matrix(matrix)
 
     # Игрок B: max sum(y) при A'y <= 1 по каждой строке.
     status_b, y, lmax = solve_lp(

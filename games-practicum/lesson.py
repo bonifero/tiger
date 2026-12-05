@@ -3,7 +3,7 @@ answers never reveal the correct value in the error text; use Lesson.hint()."""
 from math import lcm
 
 from number_format import answer_text, calculation_text, rounded_answer, vector_text
-from solver import saddle_point, solve_mixed
+from solver import prepare_lp_matrix, saddle_point, solve_mixed
 
 
 PHASE_TITLES = {
@@ -37,9 +37,11 @@ class Lesson:
         self.matrix = game.matrix
         self.multiplier = lcm(*(value.denominator for row in self.matrix for value in row))
         self.working_matrix = tuple(tuple(value * self.multiplier for value in row) for row in self.matrix)
+        self.shift, self.lp_matrix = prepare_lp_matrix(self.working_matrix)
         self.m = len(self.matrix)
         self.n = len(self.matrix[0])
         self.saddle = saddle_point(self.matrix)
+        self.pure_choice = None
         self.solution = None
         self.value = None
         self.phase = 'alpha'
@@ -91,6 +93,7 @@ class Lesson:
             if (not isinstance(answer, tuple) or len(answer) != 2
                     or answer[0] not in self.saddle.rows or answer[1] not in self.saddle.cols):
                 raise ValueError('Нужна строка с минимумом, равным α, и столбец с максимумом, равным β.')
+            self.pure_choice = answer
             self.value = self.saddle.alpha
             self.phase = 'done'
             return

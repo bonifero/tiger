@@ -197,7 +197,8 @@ class RenderingTests(unittest.TestCase):
 
     def test_saddle_point_path(self):
         app = self.app
-        app.lesson = Lesson(SADDLE)
+        game = Game(((1, 2), (3, 3)), ('План А1', 'План А2'), ('Сценарий B1', 'Сценарий B2'))
+        app.lesson = Lesson(game)
         app.show_lesson()
         self.root.update_idletasks()
         self.assertTrue(app.lesson.saddle.exists)
@@ -214,12 +215,43 @@ class RenderingTests(unittest.TestCase):
 
         self.assertEqual(app.row_combo.get(), '')
         self.assertEqual(app.col_combo.get(), '')
-        app.row_combo.current(0)
-        app.col_combo.current(0)
+        app.row_combo.current(1)
+        app.col_combo.current(1)
         app.check()
         self.assertEqual(app.lesson.phase, 'done')
         self.assertEqual(app.lesson.value, Q(3))
         self.assertEqual(app.lesson.errors, 0)
+        texts = [w.cget('text') for w in app.question.winfo_children() if isinstance(w, tk.Label)]
+        self.assertIn('Седловая точка (2, 2)\nИгрок А — План А2\nИгрок B — Сценарий B2\nЦена игры ν = 3', texts)
+
+    def test_shifted_matrix_is_visible_before_solving_and_alongside_results(self):
+        app = self.app
+        game = Game((('0', '0.1'), ('0.2', '-0.1')), ('А1', 'А2'), ('B1', 'B2'))
+        app.lesson = Lesson(game)
+        app.show_lesson()
+        def shown():
+            return [[app.table.cells.grid_slaves(row=i, column=j)[0].cget('text')
+                     for j in (1, 2)] for i in (1, 2)]
+
+        self.assertFalse(app.shift_toggle.winfo_manager())
+        for value in ('0', '0,1'):
+            enter(app.answer_entry, value)
+            app.check()
+        app.check(False)
+        self.assertEqual(app.lesson.phase, 'solve')
+        self.assertEqual(shown(), [['2', '3'], ['4', '1']])
+        app.check()
+        self.assertEqual(app.lesson.solution.shift, 2)
+        enter(app.answer_entries[0], '0,5')
+        app.shift_toggle.invoke()
+        self.assertEqual(shown(), [['0', '1'], ['2', '-1']])
+        self.assertEqual(app.answer_entries[0].get(), '0,5')
+        app.shift_toggle.invoke()
+        enter(app.answer_entries[1], '0,5')
+        app.check()
+        self.assertEqual(app.lesson.phase, 'prob_a')
+        self.assertEqual(app.lesson.value, Q(1, 20))
+        self.assertEqual(shown(), [['2', '3'], ['4', '1']])
 
     def test_wrong_saddle_answer_is_rejected(self):
         app = self.app
