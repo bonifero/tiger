@@ -664,7 +664,7 @@ class App:
                     f'y = {vector_text(s.y, calculation_text)}')
             if not s.shift:
                 info += '\nСдвиг c = 0'
-            if phase in ('prob_a', 'prob_b'):
+            if phase == 'probabilities':
                 info += f'\nЦена с шага 05: {calculation_text(s.lp_value)}'
             label(self.question, info, size=10, bg='#edf4ff', color=INK, justify='left', anchor='w',
                   padx=10, pady=10, wraplength=300).pack(anchor='w', fill='x', pady=(0, 12))
@@ -686,8 +686,7 @@ class App:
             'pure': 'Выберите строку и столбец седловой точки.',
             'solve': 'Выполните расчёт симплекс-методом.',
             'value': 'Введите максимальный выигрыш и минимальный проигрыш для матрицы, по которой решались задачи ЛП.',
-            'prob_a': 'Введите вероятности стратегий игрока А.',
-            'prob_b': 'Введите вероятности стратегий игрока B.',
+            'probabilities': 'Введите вероятности для каждой стратегии обоих игроков.',
             'done': 'Решение зафиксировано. Можно начать новую задачу.',
         }[phase]
 
@@ -718,22 +717,24 @@ class App:
         elif phase == 'solve':
             ttk.Button(self.question, text='Решить задачи ЛП', style='Primary.TButton',
                        command=self.check).pack(fill='x', pady=(4, 8))
-        elif phase in ('value', 'prob_a', 'prob_b'):
-            labels = {
-                'value': ('Максимальный выигрыш игрока А', 'Минимальный проигрыш игрока B'),
-                'prob_a': lsn.game.row_labels,
-                'prob_b': lsn.game.col_labels,
-            }[phase]
+        elif phase in ('value', 'probabilities'):
             instruction = ('Используйте точные x и y. Введите точную дробь или округлите ответ до 4 знаков.'
                            if phase == 'value' else 'Точная дробь или число, округлённое до 4 знаков.')
             label(self.question, instruction,
                   size=10, color=MUTED, wraplength=280, justify='left').pack(anchor='w')
-            self.answer_entries = []
-            for name in labels:
-                label(self.question, name, size=10).pack(anchor='w', pady=(6, 2))
-                e = ttk.Entry(self.question, width=16)
-                e.pack(anchor='w')
-                self.answer_entries.append(e)
+            if phase == 'value':
+                self.answer_entries = self._answer_fields(self.question, (
+                    'Максимальный выигрыш игрока А', 'Минимальный проигрыш игрока B'))
+            else:
+                groups = tk.Frame(self.question, bg='white')
+                groups.pack(fill='x', pady=(6, 0))
+                self.probability_entries = []
+                for col, (title, names) in enumerate((
+                        ('Игрок А (p)', lsn.game.row_labels), ('Игрок B (q)', lsn.game.col_labels))):
+                    group = tk.Frame(groups, bg='white')
+                    group.grid(row=0, column=col, sticky='nw', padx=(0, 8))
+                    label(group, title, size=10, bold=True).pack(anchor='w')
+                    self.probability_entries.append(self._answer_fields(group, names, wraplength=132))
             ttk.Button(self.question, text='Проверить ответ', style='Primary.TButton',
                        command=self.check).pack(fill='x', pady=(14, 8))
         elif phase == 'done':
@@ -762,6 +763,16 @@ class App:
             ttk.Button(self.question, text='Решить другую задачу', style='Primary.TButton',
                        command=self._setup).pack(fill='x')
 
+    @staticmethod
+    def _answer_fields(parent, names, wraplength=280):
+        entries = []
+        for name in names:
+            label(parent, name, size=10, wraplength=wraplength, justify='left').pack(anchor='w', pady=(6, 2))
+            entry = ttk.Entry(parent, width=14)
+            entry.pack(anchor='w')
+            entries.append(entry)
+        return entries
+
     def hint(self):
         self.hint_label.configure(text='Подсказка\n\n' + self.lesson.hint())
         self.hint_label.pack(fill='x', pady=(0, 12))
@@ -776,8 +787,11 @@ class App:
                 answer = forced
             elif lsn.phase == 'pure':
                 answer = (int(self.row_combo.get()) - 1, int(self.col_combo.get()) - 1)
-            elif lsn.phase in ('value', 'prob_a', 'prob_b'):
+            elif lsn.phase == 'value':
                 answer = tuple(number(e.get().strip()) for e in self.answer_entries)
+            elif lsn.phase == 'probabilities':
+                answer = tuple(tuple(number(e.get().strip()) for e in group)
+                               for group in self.probability_entries)
             else:
                 answer = None
         except ValueError:

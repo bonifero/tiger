@@ -13,14 +13,13 @@ PHASE_TITLES = {
     'pure': 'Оптимальные чистые стратегии',
     'solve': 'Вспомогательные задачи ЛП',
     'value': 'Цена матрицы для ЛП',
-    'prob_a': 'Вероятности игрока А',
-    'prob_b': 'Вероятности игрока B',
+    'probabilities': 'Вероятности обоих игроков',
     'done': 'Решение завершено',
 }
 
 # Sidebar step index; setup page (matrix entry) is step 0.
 _STEP_INDEX = {'alpha': 1, 'beta': 1, 'saddle': 2, 'pure': 3, 'solve': 3,
-               'value': 4, 'prob_a': 5, 'prob_b': 5, 'done': 6}
+               'value': 4, 'probabilities': 5, 'done': 6}
 
 
 def matches_answer(answer, expected):
@@ -68,8 +67,7 @@ class Lesson:
             'pure': 'Чистые стратегии приняты.',
             'solve': 'Вспомогательные задачи линейного программирования решены.',
             'value': 'Цена матрицы для ЛП принята.',
-            'prob_a': 'Вероятности игрока А приняты.',
-            'prob_b': 'Вероятности игрока B приняты.',
+            'probabilities': 'Вероятности обоих игроков приняты.',
         }.get(previous_phase, 'Ответ принят.'))
         return True, ''
 
@@ -104,16 +102,12 @@ class Lesson:
         if self.phase == 'value':
             if not matches_vector(answer, (self.solution.lp_value,) * 2):
                 raise ValueError('Цена матрицы для ЛП равна 1/Lmin = 1/Lmax.')
-            self.phase = 'prob_a'
+            self.phase = 'probabilities'
             return
-        if self.phase == 'prob_a':
-            if not matches_vector(answer, self.solution.p):
-                raise ValueError('pᵢ = xᵢ·ν*. Вероятности неотрицательны и в сумме равны 1.')
-            self.phase = 'prob_b'
-            return
-        if self.phase == 'prob_b':
-            if not matches_vector(answer, self.solution.q):
-                raise ValueError('qⱼ = yⱼ·ν*. Вероятности неотрицательны и в сумме равны 1.')
+        if self.phase == 'probabilities':
+            p, q = answer
+            if not matches_vector(p, self.solution.p) or not matches_vector(q, self.solution.q):
+                raise ValueError('Проверьте вероятности стратегий обоих игроков.')
             self.value = self.solution.value / self.multiplier
             self.phase = 'done'
             return
@@ -156,10 +150,9 @@ class Lesson:
                     f'2. Найдите цену матрицы для ЛП.\n'
                     f'ν* = 1/Lmin = 1/Lmax = 1 ÷ {divisor} = {lp_price}.\n\n'
                     f'{shift_note}\n\nВ оба поля введите {answer_text(s.lp_value)}.')
-        if self.phase == 'prob_a':
-            return (f'pᵢ = xᵢ × ν*. Умножьте каждое xᵢ на цену с шага 05 '
-                    f'(ν* = {editable_number(self.solution.lp_value)}). p = {vector_text(self.solution.p)}.')
-        if self.phase == 'prob_b':
-            return (f'qⱼ = yⱼ × ν*. Умножьте каждое yⱼ на цену с шага 05 '
-                    f'(ν* = {editable_number(self.solution.lp_value)}). q = {vector_text(self.solution.q)}.')
+        if self.phase == 'probabilities':
+            return (f'Умножьте каждое значение x и y на цену с шага 05 '
+                    f'(ν* = {editable_number(self.solution.lp_value)}).\n'
+                    f'Игрок А: pᵢ = xᵢ × ν*, p = {vector_text(self.solution.p)}.\n'
+                    f'Игрок B: qⱼ = yⱼ × ν*, q = {vector_text(self.solution.q)}.')
         return 'Следуйте инструкции текущего этапа.'

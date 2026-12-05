@@ -77,7 +77,7 @@ class RenderingTests(unittest.TestCase):
                     for clue in ('минимумов', 'максимумов', 'α = β', 'Lmin', 'Lmax', 'ν*', 'Σp', 'Σq'):
                         self.assertNotIn(clue, texts)
                     self.assertFalse(app.hint_label.winfo_manager())
-                    if phase in ('value', 'prob_a', 'prob_b'):
+                    if phase in ('value', 'probabilities'):
                         for datum in ('x = ', 'y = ', 'Сдвиг c = '):
                             self.assertIn(datum, texts)
                     if app.hint_button is not None:
@@ -91,8 +91,8 @@ class RenderingTests(unittest.TestCase):
                         answer = (s.rows[0], s.cols[0])
                     elif phase == 'value':
                         answer = (lesson.solution.lp_value,) * 2
-                    elif phase in ('prob_a', 'prob_b'):
-                        answer = lesson.solution.p if phase == 'prob_a' else lesson.solution.q
+                    elif phase == 'probabilities':
+                        answer = (lesson.solution.p, lesson.solution.q)
                     else:
                         answer = {'alpha': s.alpha, 'beta': s.beta, 'saddle': s.exists, 'solve': None}[phase]
                     self.assertTrue(lesson.check(answer)[0])
@@ -164,26 +164,26 @@ class RenderingTests(unittest.TestCase):
         self.assertIn('4,5714', app.hint_label.cget('text'))
         enter(app.answer_entries[1], str(app.lesson.solution.lp_value))
         app.check()
-        self.assertEqual(app.lesson.phase, 'prob_a')
+        self.assertEqual(app.lesson.phase, 'probabilities')
         self.assertIsNone(app.lesson.value)
 
-        # --- prob_a
-        self.assertEqual(len(app.answer_entries), 3)
-        for e, v in zip(app.answer_entries, ('0,1429', '0,8571', '0')):
+        fields_a, fields_b = app.probability_entries
+        self.assertEqual((len(fields_a), len(fields_b)), (3, 3))
+        buttons = [w for w in app.question.winfo_children()
+                   if isinstance(w, tk.ttk.Button) and w.cget('text') == 'Проверить ответ']
+        self.assertEqual(len(buttons), 1)
+        p = ('0,1429', '0,8571', '0')
+        for e, v in zip(fields_a, p):
             enter(e, str(v))
-        app.check()
-        self.assertEqual(app.lesson.phase, 'prob_b')
-
-        # --- prob_b: wrong vector first
-        self.assertEqual(len(app.answer_entries), 3)
-        for e in app.answer_entries:
+        for e in fields_b:
             enter(e, '0')
-        app.check()
-        self.assertEqual(app.lesson.phase, 'prob_b')
+        buttons[0].invoke()
+        self.assertEqual(app.lesson.phase, 'probabilities')
         self.assertEqual(app.lesson.errors, 3)
-        for e, v in zip(app.answer_entries, ('0,4286', '0,5714', '0')):
+        self.assertEqual(tuple(e.get() for e in fields_a), p)
+        for e, v in zip(fields_b, ('0,4286', '0,5714', '0')):
             enter(e, v)
-        app.check()
+        buttons[0].invoke()
         self.assertEqual(app.lesson.phase, 'done')
         self.assertEqual(app.lesson.errors, 3)
         self.assertEqual(app.lesson.value, Q(16, 35))
@@ -256,12 +256,12 @@ class RenderingTests(unittest.TestCase):
         for field in app.answer_entries:
             enter(field, '2,5')
         app.check()
-        self.assertEqual(app.lesson.phase, 'prob_a')
+        self.assertEqual(app.lesson.phase, 'probabilities')
         self.assertEqual(shown(), [['2', '3'], ['4', '1']])
-        for vector in (app.lesson.solution.p, app.lesson.solution.q):
-            for entry, value in zip(app.answer_entries, vector):
+        for group, vector in zip(app.probability_entries, (app.lesson.solution.p, app.lesson.solution.q)):
+            for entry, value in zip(group, vector):
                 enter(entry, str(value))
-            app.check()
+        app.check()
         self.assertEqual(app.lesson.value, Q(1, 20))
         self.assertTrue(any('(2,5 − 2) ÷ 10 = 0,05' in w.cget('text')
                             for w in app.question.winfo_children() if isinstance(w, tk.Label)))
