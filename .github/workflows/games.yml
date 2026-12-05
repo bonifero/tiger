@@ -51,5 +51,6 @@ jobs:
           path: |
             games-practicum/dist/Games-Practicum.exe
             games-practicum/dist/variants/*.json
+            games-practicum/dist/Инструкция преподавателя.docx
           if-no-files-found: error
           retention-days: 30
