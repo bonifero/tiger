@@ -769,7 +769,8 @@ class App(tk.Tk):
         Button(picker, text='Сохранить', command=self.save_file).pack(side='right', padx=8)
         self.description_block = DescriptionBlock(self.content,
             lambda: (self.name_var.get(), self.description), Button=Button)
-        self.description_block.pack(fill='x', pady=(0, 12))
+        self.description_block.pack(fill='x', pady=(0, 6 if self.compact else 12))
+        self.description_block.preview.configure(height=1 if self.compact else 2)
         self.description_block.refresh()
         layout = tk.Frame(self.content, bg=BG)
         layout.pack(fill='both', expand=True)

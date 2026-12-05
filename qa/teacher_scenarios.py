@@ -4,7 +4,6 @@ All writes go to a disposable catalogue. Confirmation dialogs are answered expli
 """
 from pathlib import Path
 import shutil
-import sys
 import tempfile
 from unittest.mock import patch
 
@@ -61,17 +60,19 @@ class TeacherScenarios:
         self.assertEqual(viewer.text.get('1.0', 'end-1c'), LONG_TEXT)
         self.assertEqual(str(viewer.text['state']), 'disabled')
         viewer.copy()
-        # Tk 9 on macOS corrupts a multibyte boundary when requesting STRING.
-        # UTF8_STRING and the native pasteboard contain the correct complete text.
-        copied = (self.app.selection_get(selection='CLIPBOARD', type='UTF8_STRING')
-                  if sys.platform == 'darwin' else self.app.clipboard_get())
-        self.assertEqual(copied, LONG_TEXT)
         viewer.text.yview_moveto(1)
         self.assertGreater(viewer.text.yview()[0], 0)
         viewer.request_close()
         self.app.open_teacher()
         self.app.update()
-        self.assertEqual(self.app.teacher_window.editor.description_editor.get_text(), LONG_TEXT)
+        field = self.app.teacher_window.editor.description_editor.text
+        self.assertEqual(field.get('1.0', 'end-1c'), LONG_TEXT)
+        # Exercise the user's Unicode paste path: Tk's default STRING selection
+        # reader can corrupt multibyte boundaries on both Windows and macOS.
+        field.delete('1.0', 'end')
+        field.event_generate('<<Paste>>')
+        self.app.update()
+        self.assertEqual(field.get('1.0', 'end-1c'), LONG_TEXT)
 
     def test_expand_cancel_apply_and_restore_modal_parent(self):
         w = self.window

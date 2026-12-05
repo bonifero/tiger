@@ -182,8 +182,10 @@ class App(tk.Tk):
 
     def _solution_page(self):
         self.work = tk.Frame(self.content, bg=BG)
-        self.label(self.work, 'Лабораторная работа № 2', size=10, color=MUTED).pack(anchor='w')
-        self.label(self.work, 'Линейное программирование', size=23, bold=True).pack(anchor='w', pady=(1, 10))
+        eyebrow = self.label(self.work, 'Лабораторная работа № 2', size=10, color=MUTED)
+        eyebrow.pack(anchor='w')
+        heading = self.label(self.work, 'Линейное программирование', size=23, bold=True)
+        heading.pack(anchor='w', pady=(1, 10))
         tools = tk.Frame(self.work, bg=BG)
         tools.pack(fill='x', pady=(0, 12))
         self.preset = Combobox(tools, state='readonly', values=tuple(self.variants), postcommand=self.refresh_presets, width=34)
@@ -201,6 +203,23 @@ class App(tk.Tk):
         self.description_block = DescriptionBlock(self.work,
             lambda: (self.problem.name, self.problem.description), Button=Button)
         self.description_block.pack(fill='x', pady=(0, 12))
+        compact_work = None
+        def fit_work(_event):
+            nonlocal compact_work
+            compact = self.winfo_height() < 680
+            if compact == compact_work:
+                return
+            compact_work = compact
+            if compact:
+                eyebrow.pack_forget()
+            else:
+                eyebrow.pack(anchor='w', before=heading)
+            heading.configure(font=(self.family, 18 if compact else 23, 'bold'))
+            heading.pack_configure(pady=(1, 4 if compact else 10))
+            tools.pack_configure(pady=(0, 6 if compact else 12))
+            self.description_block.pack_configure(pady=(0, 6 if compact else 12))
+            self.description_block.preview.configure(height=1 if compact else 2)
+        self.work.bind('<Configure>', fit_work)
         grid = tk.Frame(self.work, bg=BG)
         grid.pack(fill='both', expand=True)
         grid.columnconfigure(0, weight=2, uniform='workspace')
@@ -233,10 +252,23 @@ class App(tk.Tk):
                    wraplength=215, justify='left').pack(anchor='w', pady=(2, 8))
         metric = tk.Frame(right, bg=PALE, padx=12, pady=6)
         metric.pack(fill='x', pady=(0, 8))
-        self.label(metric, 'Целевая функция F', size=10, color=MUTED).pack(anchor='w')
+        metric_label = self.label(metric, 'Целевая функция F', size=10, color=MUTED)
+        metric_label.pack(anchor='w')
         self.metric = self.label(metric, textvariable=self.value, size=21, bold=True, color=BLUE, anchor='w')
         self.metric.pack(fill='x')
         self.metric.bind('<Double-1>', lambda _: copy_text(self, self.value.get()))
+        compact_result = None
+        def fit_result(event):
+            nonlocal compact_result
+            compact = event.height < 300
+            if compact == compact_result:
+                return
+            compact_result = compact
+            metric_label.configure(text='F' if compact else 'Целевая функция F')
+            metric_label.pack_configure(side='left' if compact else 'top', anchor='w')
+            self.metric.pack_configure(side='right' if compact else 'top', fill='x', expand=compact)
+            self.metric.configure(font=(self.family, 15 if compact else 21, 'bold'))
+        right.bind('<Configure>', fit_result)
         form_row = tk.Frame(right, bg=WHITE)
         form_row.pack(fill='x', pady=(0, 6))
         self.label(form_row, 'Числа', size=10, color=MUTED).pack(side='left', padx=(0, 8))
@@ -253,7 +285,8 @@ class App(tk.Tk):
         for shortcut in ('<Control-c>', '<Command-c>'):
             self.plan.bind(shortcut, self.copy_plan)
         row = tk.Frame(right, bg=WHITE)
-        row.pack(side='bottom', fill='x', pady=(6, 0))
+        # Reserve actions before the headings/metric on short Windows windows.
+        row.pack(side='bottom', fill='x', pady=(6, 0), before=right.winfo_children()[0])
         table_box.pack(fill='both', expand=True)
         self.branch_button = Button(row, width=0, text='Создать ветвь', command=lambda: self.branch_dialog(self.answer))
         self.branch_button.pack(side='left')

@@ -111,6 +111,6 @@ test_startup_and_selection_use_replaced_json (test_variants.VariantInterfaceTest
 test_startup_with_invalid_catalogue_is_recoverable (test_variants.VariantInterfaceTests.test_startup_with_invalid_catalogue_is_recoverable) ... ok
 
 ----------------------------------------------------------------------
-Ran 111 tests in 58.154s
+Ran 111 tests in 56.921s
 
 OK

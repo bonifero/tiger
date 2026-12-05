@@ -44,7 +44,7 @@ test_save_open_and_cancellation (test_ui.UITests.test_save_open_and_cancellation
 test_step_stop_and_restart (test_ui.UITests.test_step_stop_and_restart) ... ok
 
 ----------------------------------------------------------------------
-Ran 44 tests in 14.889s
+Ran 44 tests in 14.730s
 
 OK
 Independent comparisons: 160 matched, 0 reached explicit limit
