@@ -16,6 +16,7 @@ if __name__ == '__main__':
                                '--distpath', str(ROOT / 'dist'), '--workpath', str(ROOT / '.build'),
                                '--specpath', str(ROOT), str(ROOT / 'app.py')])
     shutil.copytree(ROOT / 'variants', ROOT / 'dist' / 'variants', dirs_exist_ok=True)
+    shutil.copy2(ROOT / 'docs' / 'Инструкция преподавателя.docx', ROOT / 'dist')
     destination = ROOT / 'Игры-Практикум.exe'
     shutil.copy2(ROOT / 'dist' / 'Games-Practicum.exe', destination)
     print('Built: dist/Games-Practicum.exe')

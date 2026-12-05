@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from presets import PRESETS
 from variant_files import (
     Game, append_variant, load_variant, load_variants, number,
     read_variant, save_variant, validate_variant, variants_directory,
@@ -13,6 +14,7 @@ class VariantFilesTests(unittest.TestCase):
     def test_bundled_variants_load(self):
         variants = load_variants(variants_directory())
         self.assertEqual(len(variants), 7)
+        self.assertEqual(variants, PRESETS)
         for name, game in variants.items():
             self.assertIsInstance(game, Game)
             self.assertEqual(game.name, name)

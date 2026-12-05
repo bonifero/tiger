@@ -26,6 +26,7 @@ class StartupTests(unittest.TestCase):
         root.withdraw()
         try:
             app = App(root)
+            app.show_editor()
             app.rows.set('4')
             app.cols.set('5')
             app.create_empty()

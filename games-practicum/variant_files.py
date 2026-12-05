@@ -4,6 +4,7 @@ from fractions import Fraction as Q
 import json
 from pathlib import Path
 import sys
+from tempfile import NamedTemporaryFile
 
 
 def variants_directory():
@@ -135,6 +136,11 @@ def append_variant(variants, name, game):
 
 
 def load_variants(directory):
+    variants, _ = load_catalogue(directory)
+    return variants
+
+
+def load_catalogue(directory):
     directory = Path(directory)
     if not directory.is_dir():
         raise ValueError(f'Папка вариантов не найдена: {directory}')
@@ -146,9 +152,11 @@ def load_variants(directory):
     if not paths:
         raise ValueError('В выбранной папке нет JSON-файлов вариантов.')
     variants = {}
+    sources = {}
     for path in paths:
-        append_variant(variants, *read_variant(path))
-    return variants
+        label = append_variant(variants, *read_variant(path))
+        sources[label] = path.resolve()
+    return variants, sources
 
 
 def save_variant(path, game, name=None):
@@ -163,5 +171,13 @@ def save_variant(path, game, name=None):
     path = Path(path)
     if not path.suffix:
         path = path.with_suffix('.json')
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    content = json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+    stream = NamedTemporaryFile(dir=path.parent, delete=False, mode='w', encoding='utf-8')
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return path

@@ -154,6 +154,7 @@ class GameSolution:
     x: tuple
     y: tuple
     lmin: object
+    lmax: object
 
 
 def solve_mixed(matrix):
@@ -183,4 +184,4 @@ def solve_mixed(matrix):
     value = nu_star - shift
     p = tuple(xi * nu_star for xi in x)
     q = tuple(yj * nu_star for yj in y)
-    return GameSolution(value, p, q, shift, x, y, lmin)
+    return GameSolution(value, p, q, shift, x, y, lmin, lmax)
