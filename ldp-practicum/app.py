@@ -14,7 +14,8 @@ from details import Details, format_number, model_text
 from editor import ModelEditor
 from formats import index_names, load_workbench, save
 from model import Problem, number
-from presets import PRESETS
+from variant_files import load_variants, variants_directory, catalog, Variant
+from practicum_common.description import DescriptionBlock
 from run_history import History, Run, STATUS, change_note, copy_text
 from simplex import solve
 
@@ -70,7 +71,7 @@ class Calculation:
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, variants_dir=None):
         super().__init__()
         self.title('ЛП · Практикум — Лабораторная работа № 2')
         self.geometry(f'{min(1340, self.winfo_screenwidth()-40)}x{min(810, self.winfo_screenheight()-80)}')
@@ -103,6 +104,14 @@ class App(tk.Tk):
         self.value = tk.StringVar(self, '—')
         self.result_title = tk.StringVar(self)
         self.caption = tk.StringVar(self)
+        self.variants_dir = Path(variants_dir) if variants_dir is not None else variants_directory()
+        self.variants = {}
+        catalog_error = None
+        try:
+            self.variants = load_variants(self.variants_dir)
+        except (OSError, ValueError) as error:
+            catalog_error = str(error)
+        self.teacher_window = None
         self._shell()
         self._solution_page()
         self.history = History(self.content, self)
@@ -110,7 +119,12 @@ class App(tk.Tk):
             var.trace_add('write', self.changed)
         self.form.trace_add('write', self.refresh_display)
         self.zoom.trace_add('write', self.refresh_display)
-        self.set_problem(PRESETS[0])
+        initial = next(iter(self.variants.values()), Variant(Problem([0, 0], [[0, 0]], [0], ['<='])))
+        self.set_problem(initial.problem, initial.integer, initial.integer_goal)
+        self.form.set(initial.number_format)
+        self.by_step = initial.by_step
+        if catalog_error:
+            self.status.set(f'Не удалось загрузить варианты: {catalog_error}')
         self.navigate('Решение')
         self.poll_id = self.after(30, self.poll)
         self.protocol('WM_DELETE_WINDOW', self.close)
@@ -149,6 +163,7 @@ class App(tk.Tk):
             self.nav[name] = button
         Combobox(header, textvariable=self.zoom, values=('50%', '75%', '100%', '125%', '150%'), width=5, state='readonly').pack(side='right')
         self.label(header, 'Масштаб таблиц', size=10, color=MUTED).pack(side='right', padx=8)
+        Button(header, text='Преподавателю', command=self.open_teacher).pack(side='right', padx=(0, 12))
         tk.Frame(self, bg=LINE, height=1).pack(fill='x')
         self.footer = tk.Frame(self, bg=WHITE, padx=20, pady=10)
         self.footer.pack(side='bottom', fill='x')
@@ -167,11 +182,13 @@ class App(tk.Tk):
 
     def _solution_page(self):
         self.work = tk.Frame(self.content, bg=BG)
-        self.label(self.work, 'Лабораторная работа № 2', size=10, color=MUTED).pack(anchor='w')
-        self.label(self.work, 'Линейное программирование', size=23, bold=True).pack(anchor='w', pady=(1, 10))
+        eyebrow = self.label(self.work, 'Лабораторная работа № 2', size=10, color=MUTED)
+        eyebrow.pack(anchor='w')
+        heading = self.label(self.work, 'Линейное программирование', size=23, bold=True)
+        heading.pack(anchor='w', pady=(1, 10))
         tools = tk.Frame(self.work, bg=BG)
         tools.pack(fill='x', pady=(0, 12))
-        self.preset = Combobox(tools, state='readonly', values=tuple(p.name for p in PRESETS), width=34)
+        self.preset = Combobox(tools, state='readonly', values=tuple(self.variants), postcommand=self.refresh_presets, width=34)
         self.preset.pack(side='left', padx=(0, 8))
         self.preset.bind('<<ComboboxSelected>>', self.choose)
         self.file_menu = ttk.Menubutton(tools, text='Файл ▾', style='TButton', direction='below')
@@ -183,6 +200,26 @@ class App(tk.Tk):
         self.file_menu.configure(menu=menu)
         self.file_menu.pack(side='left')
         self.label(tools, textvariable=self.caption, size=10, color=MUTED).pack(side='right')
+        self.description_block = DescriptionBlock(self.work,
+            lambda: (self.problem.name, self.problem.description), Button=Button)
+        self.description_block.pack(fill='x', pady=(0, 12))
+        compact_work = None
+        def fit_work(_event):
+            nonlocal compact_work
+            compact = self.winfo_height() < 680
+            if compact == compact_work:
+                return
+            compact_work = compact
+            if compact:
+                eyebrow.pack_forget()
+            else:
+                eyebrow.pack(anchor='w', before=heading)
+            heading.configure(font=(self.family, 18 if compact else 23, 'bold'))
+            heading.pack_configure(pady=(1, 4 if compact else 10))
+            tools.pack_configure(pady=(0, 6 if compact else 12))
+            self.description_block.pack_configure(pady=(0, 6 if compact else 12))
+            self.description_block.preview.configure(height=1 if compact else 2)
+        self.work.bind('<Configure>', fit_work)
         grid = tk.Frame(self.work, bg=BG)
         grid.pack(fill='both', expand=True)
         grid.columnconfigure(0, weight=2, uniform='workspace')
@@ -215,10 +252,23 @@ class App(tk.Tk):
                    wraplength=215, justify='left').pack(anchor='w', pady=(2, 8))
         metric = tk.Frame(right, bg=PALE, padx=12, pady=6)
         metric.pack(fill='x', pady=(0, 8))
-        self.label(metric, 'Целевая функция F', size=10, color=MUTED).pack(anchor='w')
+        metric_label = self.label(metric, 'Целевая функция F', size=10, color=MUTED)
+        metric_label.pack(anchor='w')
         self.metric = self.label(metric, textvariable=self.value, size=21, bold=True, color=BLUE, anchor='w')
         self.metric.pack(fill='x')
         self.metric.bind('<Double-1>', lambda _: copy_text(self, self.value.get()))
+        compact_result = None
+        def fit_result(event):
+            nonlocal compact_result
+            compact = event.height < 300
+            if compact == compact_result:
+                return
+            compact_result = compact
+            metric_label.configure(text='F' if compact else 'Целевая функция F')
+            metric_label.pack_configure(side='left' if compact else 'top', anchor='w')
+            self.metric.pack_configure(side='right' if compact else 'top', fill='x', expand=compact)
+            self.metric.configure(font=(self.family, 15 if compact else 21, 'bold'))
+        right.bind('<Configure>', fit_result)
         form_row = tk.Frame(right, bg=WHITE)
         form_row.pack(fill='x', pady=(0, 6))
         self.label(form_row, 'Числа', size=10, color=MUTED).pack(side='left', padx=(0, 8))
@@ -235,7 +285,8 @@ class App(tk.Tk):
         for shortcut in ('<Control-c>', '<Command-c>'):
             self.plan.bind(shortcut, self.copy_plan)
         row = tk.Frame(right, bg=WHITE)
-        row.pack(side='bottom', fill='x', pady=(6, 0))
+        # Reserve actions before the headings/metric on short Windows windows.
+        row.pack(side='bottom', fill='x', pady=(6, 0), before=right.winfo_children()[0])
         table_box.pack(fill='both', expand=True)
         self.branch_button = Button(row, width=0, text='Создать ветвь', command=lambda: self.branch_dialog(self.answer))
         self.branch_button.pack(side='left')
@@ -288,8 +339,11 @@ class App(tk.Tk):
             self.integer.set(integer)
             self.integer_goal.set(goal)
             self.direction.set('Минимум' if problem.sense == 'min' else 'Максимум')
-            self.preset.set(problem.name)
+            self.preset_label = next((label for label, item in self.variants.items()
+                if item.problem == problem and item.integer == integer and item.integer_goal == goal), problem.name)
+            self.preset.set(self.preset_label)
             self.editor.set_problem(problem)
+            self.description_block.refresh()
         finally:
             self.loading = False
         self._reset_steps()
@@ -326,12 +380,44 @@ class App(tk.Tk):
             self.stop()
         return True
 
+    def refresh_presets(self):
+        try:
+            variants = load_variants(self.variants_dir)
+        except (OSError, ValueError) as error:
+            self.status.set(f'Не удалось загрузить варианты: {error}')
+            return False
+        self.variants = variants
+        self.preset.configure(values=tuple(variants))
+        return True
+
     def choose(self, _event=None):
-        chosen = self.preset.current()
-        if chosen >= 0 and self.allow_replace():
-            self.set_problem(PRESETS[chosen])
+        label = self.preset.get()
+        if not self.refresh_presets():
+            self.preset.set(self.preset_label)
+            return
+        chosen = self.variants.get(label)
+        if chosen is None:
+            self.status.set('Список вариантов изменился. Выберите вариант заново.')
+            self.preset.set(self.preset_label)
+            return
+        if self.allow_replace():
+            self.set_problem(chosen.problem, chosen.integer, chosen.integer_goal)
+            self.form.set(chosen.number_format)
+            self.by_step = chosen.by_step
+            self.preset_label = label
+            self.preset.set(label)
         else:
-            self.preset.set(self.problem.name)
+            self.preset.set(self.preset_label)
+
+    def open_teacher(self):
+        if self.teacher_window is not None and self.teacher_window.winfo_exists():
+            self.teacher_window.lift()
+            return
+        from practicum_common.variant_manager import VariantManager
+        from teacher import VariantEditor, blank_variant
+        self.teacher_window = VariantManager(self, lab='Лабораторная № 2 · Линейное программирование',
+            catalog=catalog(self.variants_dir), editor_factory=VariantEditor, new_data=blank_variant,
+            on_catalog_change=self.refresh_presets, Button=Button, Card=Card)
 
     def new_problem(self):
         if self.allow_replace():
@@ -343,7 +429,7 @@ class App(tk.Tk):
         n = len(self.editor.names)
         m = len(self.editor.rows) - 1
         p = Problem([0]*n, [[0]*n for _ in range(m)], [0]*m, ['<=']*m, DIRECTIONS[self.direction.get()],
-                    self.problem.name, tuple(self.editor.names))
+                    self.problem.name, tuple(self.editor.names), self.problem.description)
         self.editor.set_problem(p)
         self.changed()
 
@@ -636,6 +722,9 @@ class App(tk.Tk):
             messagebox.showerror('Проверьте модель', str(err), parent=self)
 
     def close(self):
+        if self.teacher_window is not None and self.teacher_window.winfo_exists():
+            if not self.teacher_window.request_close():
+                return
         if self.allow_replace(closing=True):
             self.destroy()
 

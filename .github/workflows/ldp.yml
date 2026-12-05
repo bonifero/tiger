@@ -50,6 +50,6 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: LDP-Practicum-windows-x64
-          path: ldp-practicum/dist/LDP-Practicum.exe
+          path: ldp-practicum/dist/
           if-no-files-found: error
           retention-days: 30
