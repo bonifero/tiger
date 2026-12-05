@@ -20,6 +20,9 @@ class RenderingTests(unittest.TestCase):
             self.assertIsNone(app.lesson)
             app.check_balance()
             app.add_dummy()
+            for row in app.cost_entries:
+                self.assertEqual(row[-1].get(),'')
+                row[-1].insert(0,'0')
             app.demand_entries[-1].insert(0,'89')
             app.start()
             self.assertIsNone(app.lesson)
@@ -108,7 +111,7 @@ class RenderingTests(unittest.TestCase):
             app=App(root)
             app.edit_problem(Problem(((1,),),(2,),(5,)))
             app.check_balance()
-            self.assertEqual(app.setup_note.cget('text'),'Ошибка баланса или исходных данных.')
+            self.assertIn('Производство: 2. Потребление: 5.',app.setup_note.cget('text'))
             app.add_dummy('col')  # Student may choose the wrong side; no automatic correction.
             app.demand_entries[-1].insert(0,'3')
             app.start();self.assertIsNone(app.lesson)
@@ -116,6 +119,7 @@ class RenderingTests(unittest.TestCase):
             app.add_dummy('row')
             self.assertEqual(app.supply_entries[-1].get(),'')
             self.assertEqual(app.setup_note.cget('text'),'')
+            app.cost_entries[-1][0].insert(0,'0')
             app.supply_entries[-1].insert(0,'3')
             app.start();self.assertIsNotNone(app.lesson)
             for zoom in (50,100,150):
@@ -159,6 +163,7 @@ class RenderingTests(unittest.TestCase):
         root=tk.Tk()
         try:
             app=App(root)
+            app.show_editor()
             root.update_idletasks()
             app.cost_entries[0][0].delete(0,'end')
             app.cost_entries[0][0].insert(0,'123')
@@ -253,6 +258,8 @@ class RenderingTests(unittest.TestCase):
             app.supply_entries[-1].insert(0,'29')
             app.start();self.assertIsNone(app.lesson)
             app.supply_entries[-1].delete(0,'end');app.supply_entries[-1].insert(0,'30')
+            app.cost_entries[-1][0].delete(0,'end');app.cost_entries[-1][0].insert(0,'0')
+            app.start();self.assertIsNone(app.lesson)
             app.cost_entries[-1][0].delete(0,'end');app.cost_entries[-1][0].insert(0,'-1')
             app.start();self.assertIsNone(app.lesson)
             app.cost_entries[-1][0].delete(0,'end');app.cost_entries[-1][0].insert(0,'100')
@@ -263,7 +270,7 @@ class RenderingTests(unittest.TestCase):
                 app.edit_problem(load_variant(path))
                 self.assertEqual(app.read_problem(),problem)
             app.check_balance()
-            self.assertEqual(app.setup_note.cget('text'),'Баланс соблюдён.')
+            self.assertIn('Баланс соблюдён.',app.setup_note.cget('text'))
             app.start();self.assertIsNotNone(app.lesson)
             self.assertEqual(app.lesson.problem.costs[-1],(100,0,0,100))
             self.assertEqual(app.lesson.problem.supply[-1],30)
@@ -295,11 +302,52 @@ class RenderingTests(unittest.TestCase):
             # Imported tariffs can also be edited, not just newly added ones.
             app.cost_entries[1][-1].delete(0,'end');app.cost_entries[1][-1].insert(0,'12')
             app.check_balance()
-            self.assertEqual(app.setup_note.cget('text'),'Баланс соблюдён.')
+            self.assertIn('Баланс соблюдён.',app.setup_note.cget('text'))
             app.start();self.assertIsNotNone(app.lesson)
             self.assertTrue(app.lesson.problem.dummy_col)
             self.assertEqual(tuple(row[-1] for row in app.lesson.problem.costs),(7,12))
             self.assertEqual(app.lesson.problem.demand[-1],3)
+        finally:root.destroy()
+
+    def test_wheel_follows_pointer_and_leaves_fitting_table_still(self):
+        root=tk.Tk()
+        try:
+            app=App(root)
+            root.geometry('1050x720+20+20')
+            root.attributes('-topmost',True)
+            root.update()
+            def wheel(widget):
+                x=widget.winfo_rootx()+3
+                y=widget.winfo_rooty()+3
+                self.assertIs(root.winfo_containing(x,y),widget)
+                root.event_generate('<MouseWheel>',delta=-120,rootx=x,rooty=y)
+                root.update()
+            app.edit_problem(Problem(((1,),),(5,),(5,)))
+            root.update()
+            wheel(app.cost_entries[0][0])
+            self.assertEqual((app.editor.canvas.canvasx(0),app.editor.canvas.canvasy(0)),(0,0))
+            app.show_editor()
+            app.rows.set('20');app.cols.set('20');app.create_empty()
+            root.update()
+            wheel(app.cost_entries[0][0])
+            self.assertGreater(app.editor.canvas.yview()[0],0)
+            wheel(app.editor.h)
+            self.assertGreater(app.editor.canvas.xview()[0],0)
+            app._setup()
+            app.edit_problem(Problem(((1,),),(5,),(5,)))
+            app.start()
+            area=app.question.master.master.master
+            tk.Frame(app.question,height=700).pack()
+            root.update()
+            wheel(app.hint_button)
+            self.assertGreater(area.canvas.yview()[0],0)
+            self.assertEqual(app.matrix.canvas.canvasy(0),0)
+            app.notebook.select(2)
+            app.log.configure(state='normal')
+            app.log.insert('end','Запись\n'*100)
+            root.update()
+            wheel(app.logbar)
+            self.assertGreater(app.log.yview()[0],0)
         finally:root.destroy()
 
     def test_variant_files(self):

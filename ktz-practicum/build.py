@@ -25,6 +25,7 @@ def main():
         '--distpath',str(root/'dist'),'--workpath',str(root/'.build'),
         '--specpath',str(root),str(root/'app.py')])
     shutil.copytree(root/'variants',root/'dist'/'variants',dirs_exist_ok=True)
+    shutil.copy2(root/'docs'/'Инструкция преподавателя.docx',root/'dist')
     destination=root/'КТЗ-Практикум.exe'
     shutil.copy2(root/'dist'/'KTZ-Practicum.exe',destination)
     print('Built:',destination)

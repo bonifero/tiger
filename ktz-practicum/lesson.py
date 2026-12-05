@@ -116,17 +116,29 @@ class Lesson:
 
     def hint(self):
         self.hints += 1
-        if self.phase == 'cell': return 'Подходящие минимальные тарифы: ' + self.cells_text(self.builder.candidates)
-        if self.phase == 'amount': return f'Минимум остатка запаса и спроса: {self.builder.amount(self.entering)}.'
+        if self.phase == 'cell':
+            cells = self.builder.candidates
+            i, j = cells[0]
+            return (f'Сравните тарифы в строках и столбцах с положительным остатком. '
+                    f'Минимальный тариф равен {self.problem.costs[i][j]}. Подходят клетки {self.cells_text(cells)}.')
+        if self.phase == 'amount':
+            i, j = self.entering
+            return (f'Объём ограничен запасом и спросом. '
+                    f'x = min({self.builder.a[i]}, {self.builder.b[j]}) = {self.builder.amount(self.entering)}.')
         if self.phase == 'potentials':
             u,v=self.state.potentials()
-            return f'При u₁ = 0: u = {u}; v = {v}.'
+            return f'В базисных клетках vⱼ − uᵢ = cᵢⱼ. Один из ответов при u₁ = 0: u = {u}, v = {v}.'
         if self.phase == 'optimal': return 'Положительных оценок: ' + str(len(self.state.improving())) + '. Если есть положительные оценки, то план не оптимален.'
         if self.phase == 'enter':
             rule = ('При правиле Бланда выбирайте первую клетку с положительной оценкой: по строкам сверху вниз, внутри строки — по столбцам слева направо.'
                     if self.state.uses_bland else
                     'Для невырожденного плана выбирайте клетку с наибольшей положительной оценкой. Если таких клеток несколько, можно выбрать любую из них.')
             return rule + '\nПодходящие клетки: ' + self.cells_text(self.state.entering_candidates())
-        if self.phase == 'cycle': return 'Цикл: ' + self.cells_text(self.state.cycle(self.entering))
-        if self.phase == 'theta': return f'Минимальный минусовой объём: {self.state.theta(self.entering)}.'
+        if self.phase == 'cycle':
+            route = self.state.cycle(self.entering)
+            return 'Цикл по порядку обхода: ' + ' → '.join(f'({i+1}, {j+1})' for i,j in [*route, route[0]])
+        if self.phase == 'theta':
+            minus = self.state.cycle(self.entering)[1::2]
+            volumes = ', '.join(str(self.state.plan[i][j]) for i,j in minus)
+            return f'Возьмите объёмы в вершинах цикла со знаком «−». θ = min({volumes}) = {self.state.theta(self.entering)}.'
         return 'Следуйте инструкции текущего этапа.'
