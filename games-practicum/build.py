@@ -18,4 +18,4 @@ if __name__ == '__main__':
     shutil.copytree(ROOT / 'variants', ROOT / 'dist' / 'variants', dirs_exist_ok=True)
     destination = ROOT / 'Игры-Практикум.exe'
     shutil.copy2(ROOT / 'dist' / 'Games-Practicum.exe', destination)
-    print('Built:', destination)
+    print('Built: dist/Games-Practicum.exe')
