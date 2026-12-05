@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 import tkinter as tk
 from app import App
+from presets import PRESETS
 from transport import Problem, solve
 from test_oracle import solve as min_cost_flow
 from variant_files import load_variant, read_variant, load_variants, save_variant, variants_directory
@@ -14,6 +15,8 @@ class VariantTests(unittest.TestCase):
     def test_bundled_variants_and_fifth_solution(self):
         variants=load_variants(variants_directory())
         self.assertEqual(len(variants),6)
+        self.assertEqual(variants,PRESETS)
+        self.assertTrue(all(p.description for p in variants.values()))
         p=variants['Вариант 5 · ремонт локомотивов']
         self.assertEqual((p.m,p.n),(4,5))
         self.assertEqual(p.supply,(15,19,17,21))
@@ -46,6 +49,7 @@ class VariantTests(unittest.TestCase):
         root=tk.Tk();root.withdraw()
         try:
             app=App(root)
+            app.show_editor()
             with tempfile.TemporaryDirectory() as directory:
                 folder=Path(directory)
                 p=Problem(((3,),),(5,),(4,))
@@ -53,8 +57,8 @@ class VariantTests(unittest.TestCase):
                 with patch('app.filedialog.askopenfilename',return_value=str(first)):
                     count=len(app.variants)
                     app.open_variant();app.open_variant()
-                    self.assertEqual(len(app.variants),count+2)
-                    self.assertEqual(list(app.variants)[-2:],['Новый','Новый (2)'])
+                    self.assertEqual(len(app.variants),count+1)
+                    self.assertEqual(app.selected,'Новый')
                 app.cost_entries[0][0].delete(0,'end')
                 app.cost_entries[0][0].insert(0,'123')
                 before=dict(app.variants);selected=app.preset.get()
@@ -72,6 +76,19 @@ class VariantTests(unittest.TestCase):
                 with patch('app.filedialog.asksaveasfilename',return_value=str(folder/'export')):
                     app.export_variant()
                     self.assertEqual(load_variant(folder/'export.json'),p)
+                self.assertEqual(app.selected,'Новый (2)')
+                self.assertEqual(app.sources[app.selected],(folder/'export.json').resolve())
+                app.description_entry.insert(0,'Проверка сохранения')
+                app.save_current()
+                self.assertEqual(load_variant(folder/'export.json').description,'Проверка сохранения')
+                self.assertEqual(load_variant(first).description,'')
+                with patch('app.messagebox.askyesno',return_value=False):
+                    app.delete_variant()
+                self.assertTrue((folder/'export.json').exists())
+                with patch('app.messagebox.askyesno',return_value=True):
+                    app.delete_variant()
+                self.assertFalse((folder/'export.json').exists())
+                self.assertTrue(first.exists())
                 app._setup()
                 self.assertEqual(list(app.variants),['Новый','Второй'])
                 with tempfile.TemporaryDirectory() as empty:
@@ -86,6 +103,6 @@ class VariantTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 with patch('app.variants_directory',return_value=Path(directory)/'missing'):
                     app=App(root)
-                    self.assertEqual(app.variants,{})
+                    self.assertEqual(app.variants,PRESETS)
                     self.assertEqual(app.read_problem().m,4)
         finally:root.destroy()

@@ -12,6 +12,8 @@ class Problem:
     demand: tuple[int, ...]
     dummy_row: bool = False
     dummy_col: bool = False
+    description: str = ''
+    shortage_costs: tuple[int, ...] = ()
 
     def __post_init__(self):
         m, n = len(self.supply), len(self.demand)
@@ -22,6 +24,11 @@ class Problem:
         values = [*self.supply, *self.demand, *(x for row in self.costs for x in row)]
         if any(type(x) is not int or x < 0 for x in values):
             raise ValueError('Введите неотрицательные целые числа.')
+        if not isinstance(self.description, str):
+            raise ValueError('Условие должно быть текстом.')
+        if self.shortage_costs and (len(self.shortage_costs) != n - int(self.dummy_col)
+                or any(type(x) is not int or not 0 <= x <= 10**12 for x in self.shortage_costs)):
+            raise ValueError('Укажите по одному неотрицательному тарифу дефицита на каждого реального потребителя.')
 
     @property
     def m(self): return len(self.supply)
@@ -36,10 +43,10 @@ class Problem:
         diff = sum(self.supply) - sum(self.demand)
         if diff > 0:
             return Problem(tuple(row + (0,) for row in self.costs), self.supply,
-                           self.demand + (diff,), self.dummy_row, True)
+                           self.demand + (diff,), self.dummy_row, True, self.description, self.shortage_costs)
         if diff < 0:
-            return Problem(self.costs + ((0,) * self.n,), self.supply + (-diff,),
-                           self.demand, True, self.dummy_col)
+            return Problem(self.costs + (self.shortage_costs or (0,) * self.n,), self.supply + (-diff,),
+                           self.demand, True, self.dummy_col, self.description, self.shortage_costs)
         return self
 
     def validate_balance(self):
@@ -52,6 +59,8 @@ class Problem:
                 raise ValueError('Фиктивная строка не нужна: проверьте баланс реальных запасов и потребностей.')
             if self.supply[-1] != b - a:
                 raise ValueError(f'Запас фиктивной строки должен быть {b - a}, указан {self.supply[-1]}.')
+            if self.shortage_costs and self.costs[-1] != self.shortage_costs:
+                raise ValueError('Тарифы фиктивной строки расходятся с условием.')
         elif self.dummy_col:
             if a <= b:
                 raise ValueError('Фиктивный столбец не нужен: проверьте баланс реальных запасов и потребностей.')

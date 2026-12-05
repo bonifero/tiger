@@ -3,10 +3,11 @@ import ctypes
 import sys
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog
+from tkinter import ttk, filedialog, messagebox
 from transport import Problem
 from lesson import Lesson
-from variant_files import read_variant, save_variant, load_variants, variants_directory, append_variant
+from presets import PRESETS
+from variant_files import read_variant, save_variant, load_catalogue, variants_directory, append_variant
 
 BG = '#f3f5f9'
 INK = '#17243b'
@@ -118,7 +119,7 @@ class Matrix(tk.Frame):
                         c.create_text(x+w/2,y+37,text=shown,font=(FONT,15,'bold'),fill=INK if cell in basis else '#bdc7d6')
                         if deltas is not None:
                             d=deltas[i-1][j-1]
-                            c.create_text(x+w-7,y+h-10,anchor='e',text=f'δ {d}',font=(FONT,9,'bold'),fill=GREEN if d>0 else MUTED)
+                            c.create_text(x+w-7,y+h-10,anchor='e',text=f'δ {d}',font=(FONT,9,'bold'),fill=MUTED)
                         if cell in signs:c.create_text(x+w-12,y+15,text=signs[cell],font=(FONT,16,'bold'),fill=GREEN if signs[cell]=='+' else '#b66c24')
                         if cell in lesson.selected or (lesson.phase in ('amount','cycle') and cell==lesson.entering):
                             c.create_rectangle(x+2,y+2,x+w-2,y+h-2,outline=BLUE,width=3)
@@ -152,10 +153,13 @@ class App:
         self.feedback_ok=True
         self.entries=[]
         self.variants_dir=variants_directory()
-        self.variants={}
+        self.variants=dict(PRESETS)
+        self.sources={}
+        self.names={}
+        self.selected=None
         startup_error=''
         if self.variants_dir.exists():
-            try:self.variants=load_variants(self.variants_dir)
+            try:self.variants,self.sources,self.names=load_catalogue(self.variants_dir)
             except ValueError as error:startup_error=str(error)
         self.zoom=tk.DoubleVar(value=100)
         root.title('КТЗ · Практикум')
@@ -207,8 +211,8 @@ class App:
         self.zoom_fit=ttk.Button(toolbar,text='По ширине',command=self.fit_width)
         self.zoom_fit.pack(side='left',padx=8)
         root.bind('<Control-Key-0>',self.reset_zoom)
-        root.bind('<Control-MouseWheel>',self.zoom_wheel)
-        root.bind('<MouseWheel>',self.scroll_table)
+        root.bind_class('KtzWheel','<MouseWheel>',self.scroll_table)
+        root.bind('<Map>',self.register_wheel_target,add='+')
         self.body=tk.Frame(self.main,bg=BG);self.body.pack(fill='both',expand=True,padx=28,pady=(0,22))
         self.setup()
         if startup_error:self.setup_error(startup_error)
@@ -238,8 +242,8 @@ class App:
             widget=getattr(widget,'master',None)
         return None
 
-    def zoom_wheel(self,event):
-        canvas=self.table_canvas(event.widget)
+    def zoom_wheel(self,event,canvas=None):
+        if canvas is None:canvas=self.table_canvas(event.widget)
         if canvas is None:return
         if event.delta:
             x=event.x_root-canvas.winfo_rootx()
@@ -248,11 +252,39 @@ class App:
                              anchor=(canvas,x,y))
         return 'break'
 
+    def register_wheel_target(self,event):
+        widget=event.widget
+        if isinstance(widget,tk.Misc) and 'KtzWheel' not in widget.bindtags():
+            widget.bindtags(('KtzWheel',*widget.bindtags()))
+
     def scroll_table(self,event):
-        canvas=self.table_canvas(event.widget)
-        if canvas is not None:
-            if event.delta:canvas.yview_scroll(-1 if event.delta>0 else 1,'units')
+        try:
+            target=self.root.winfo_containing(event.x_root,event.y_root)
+        except KeyError:
+            return
+        if target is None or target.winfo_toplevel()!=self.root or not event.delta:
+            return
+        owner=target
+        while owner is not None and not isinstance(owner,(ScrollArea,Matrix,tk.Text)):
+            if owner is getattr(self,'logbar',None):
+                owner=self.log
+                break
+            owner=owner.master
+        if owner is None:
+            return
+        if event.state & 4:
+            if isinstance(owner,Matrix) or owner is self.editor:
+                self.zoom_wheel(event,owner.canvas)
             return 'break'
+        view=owner if isinstance(owner,tk.Text) else owner.canvas
+        horizontal=bool(event.state & 1) or target is getattr(owner,'h',None) or target is getattr(owner,'xbar',None)
+        if (isinstance(owner,Matrix) or owner is self.editor) and view.yview()==(0.0,1.0):
+            horizontal=True
+        first,last=view.xview() if horizontal else view.yview()
+        if (event.delta>0 and first>0) or (event.delta<0 and last<1):
+            scroll=view.xview_scroll if horizontal else view.yview_scroll
+            scroll((-1 if event.delta>0 else 1)*max(1,abs(event.delta)//120),'units')
+        return 'break'
 
     def change_zoom(self,value=None,anchor=None):
         value=max(10,min(200,round(self.zoom.get() if value is None else value)))
@@ -295,7 +327,9 @@ class App:
     def fit_width(self):
         self.root.update_idletasks()
         if self.lesson:
-            original=self.notebook.index(self.notebook.select())==1
+            tab=self.notebook.index(self.notebook.select())
+            if tab>1:self.notebook.select(0)
+            original=tab==1
             matrix=self.original_matrix if original else self.matrix
             canvas=matrix.canvas
             width=float(canvas.tk.splitlist(canvas.cget('scrollregion'))[2])
@@ -340,82 +374,180 @@ class App:
         dialog.deiconify();dialog.grab_set()
 
     def _setup(self):
-        self.lesson=None;self.clear();self.activate_nav(0);self.new_button.pack_forget()
-        label(self.body,'Начните с условий задачи',size=15,bold=True,bg=BG).pack(anchor='w')
-        bar=tk.Frame(self.body,bg='white',padx=16,pady=16);bar.pack(fill='x',pady=(0,12))
-        self.preset=ttk.Combobox(bar,values=list(self.variants),state='readonly',width=34)
-        if self.variants:self.preset.current(0)
-        self.preset.grid(row=0,column=0,padx=(0,8),sticky='w')
-        ttk.Button(bar,text='Загрузить',command=self.load_preset).grid(row=0,column=1,padx=(0,20))
-        label(bar,'Строки').grid(row=0,column=2,padx=(0,5))
-        self.rows=ttk.Spinbox(bar,from_=1,to=30,width=3);self.rows.set('4');self.rows.grid(row=0,column=3,padx=(0,10))
-        label(bar,'Столбцы').grid(row=0,column=4,padx=(0,5))
-        self.cols=ttk.Spinbox(bar,from_=1,to=30,width=3);self.cols.set('3');self.cols.grid(row=0,column=5,padx=(0,8))
-        ttk.Button(bar,text='Создать таблицу',command=self.create_empty).grid(row=0,column=6)
-        files=tk.Frame(self.body,bg=BG);files.pack(fill='x',pady=(0,12))
-        ttk.Button(files,text='Загрузить вариант из файла',command=self.open_variant).pack(side='left')
-        ttk.Button(files,text='Сохранить вариант в файл',command=self.export_variant).pack(side='left',padx=8)
-        ttk.Button(files,text='Загрузить все варианты',command=self.open_variants).pack(side='left')
-        label(self.body,'Можно изменить вариант в таблице или создать новый, затем сохранить его в отдельный JSON-файл.',size=10,bg=BG,wraplength=850,justify='left').pack(anchor='w',pady=(0,8))
-        self.editor=ScrollArea(self.body);self.editor.pack(fill='both',expand=True)
-        self.setup_note=label(self.body,'',bg=BG,color=MUTED,anchor='w',justify='left',wraplength=890)
-        self.setup_note.pack(fill='x',pady=12)
-        footer=tk.Frame(self.body,bg=BG);footer.pack(fill='x')
-        ttk.Button(footer,text='Проверить баланс',command=self.check_balance).pack(side='left')
-        self.dummy_button=ttk.Button(footer,text='Добавить строку',command=lambda:self.add_dummy('row'))
-        self.dummy_button.pack(side='left',padx=8)
-        ttk.Button(footer,text='Добавить столбец',command=lambda:self.add_dummy('col')).pack(side='left')
-        ttk.Button(footer,text='Приступить к решению →',style='Primary.TButton',command=self.start).pack(side='right')
-        if self.variants:self.load_preset()
-        else:self.create_empty()
+        self.show_conditions(False)
+
+    def show_editor(self):
+        self.show_conditions(True)
+
+    def show_conditions(self,editing):
+        self.lesson=None
+        self.editing=editing
+        self.clear()
+        self.activate_nav(0)
+        self.new_button.pack_forget()
+        head=tk.Frame(self.body,bg=BG)
+        head.pack(fill='x')
+        label(head,'Редактор вариантов' if editing else 'Условие задачи',size=15,bold=True,bg=BG).pack(side='left')
+        if not editing:
+            self.balance_errors=self.balance_hints=0
+            ttk.Button(head,text='Подсказка',command=self.balance_hint).pack(side='right')
+            self.balance_stats=label(head,bg=BG,size=10,color=MUTED)
+            self.balance_stats.pack(side='right',padx=8)
+            self.update_balance_stats()
+        bar=tk.Frame(self.body,bg='white',padx=8,pady=8)
+        bar.pack(fill='x',pady=(0,6))
+        self.preset=ttk.Combobox(bar,values=list(self.variants),state='readonly',width=32)
+        self.preset.pack(side='left',padx=(0,6))
+        self.preset.bind('<<ComboboxSelected>>',lambda event:self.load_preset())
+        if editing:
+            ttk.Button(bar,text='Открыть файл…',command=self.open_variant).pack(side='left')
+            ttk.Button(bar,text='На главную',command=self._setup).pack(side='right')
+            dims=tk.Frame(self.body,bg=BG)
+            dims.pack(fill='x',pady=4)
+            for title,attr,initial in [('Строки','rows',4),('Столбцы','cols',3)]:
+                label(dims,title,bg=BG).pack(side='left')
+                box=ttk.Spinbox(dims,from_=1,to=30,width=4)
+                box.set(initial)
+                box.pack(side='left',padx=(4,10))
+                setattr(self,attr,box)
+            ttk.Button(dims,text='Новая таблица',command=self.create_empty).pack(side='left')
+            meta=tk.Frame(self.body,bg=BG)
+            meta.pack(fill='x')
+            meta.columnconfigure(1,weight=1)
+            for i,(title,attr) in enumerate([('Название','name_entry'),('Условие','description_entry'),
+                                             ('Тарифы дефицита','shortage_entry')]):
+                label(meta,title,bg=BG,size=10).grid(row=i,column=0,sticky='w',padx=(0,8))
+                entry=ttk.Entry(meta)
+                entry.grid(row=i,column=1,sticky='ew')
+                setattr(self,attr,entry)
+            label(meta,'При заданных штрафах укажите тарифы для потребителей через пробел.',bg=BG,size=9).grid(row=3,column=1,sticky='w')
+        else:
+            sets=tk.Frame(self.body,bg=BG)
+            sets.pack(fill='x',pady=(0,4))
+            ttk.Button(sets,text='Загрузить варианты…',command=self.open_variants).pack(side='left')
+            ttk.Button(sets,text='Встроенные варианты',command=self.use_presets).pack(side='left',padx=4)
+            ttk.Button(bar,text='Редактировать варианты',command=self.show_editor).pack(side='right')
+            self.description_label=label(self.body,bg=BG,wraplength=760,justify='left')
+            self.description_label.pack(anchor='w',pady=(2,8))
+        self.editor=ScrollArea(self.body)
+        self.setup_note=label(self.body,'',bg=BG,color=MUTED,anchor='w',justify='left',wraplength=850)
+        footer=tk.Frame(self.body,bg=BG)
+        footer.pack(side='bottom',fill='x')
+        self.setup_note.pack(side='bottom',fill='x',pady=4)
+        self.editor.pack(fill='both',expand=True)
+        if editing:
+            ttk.Button(footer,text='Сохранить',command=self.save_current).pack(side='left')
+            ttk.Button(footer,text='Сохранить как…',command=self.export_variant).pack(side='left',padx=4)
+            self.delete_button=ttk.Button(footer,text='Удалить файл…',command=self.delete_variant)
+            self.delete_button.pack(side='left')
+        else:
+            ttk.Button(footer,text='Проверить баланс',command=self.check_balance).pack(side='left')
+            ttk.Button(footer,text='Добавить строку',command=lambda:self.add_dummy('row')).pack(side='left',padx=4)
+            ttk.Button(footer,text='Добавить столбец',command=lambda:self.add_dummy('col')).pack(side='left')
+            ttk.Button(footer,text='Сбросить таблицу',command=self.load_preset).pack(side='left',padx=4)
+            ttk.Button(footer,text='Приступить к решению →',style='Primary.TButton',command=self.start).pack(side='right')
+        if self.variants:
+            self.preset.set(self.selected if self.selected in self.variants else next(iter(self.variants)))
+            self.load_preset()
+        elif editing:
+            self.create_empty()
+        else:
+            self.use_presets()
 
     def load_preset(self):
-        if self.preset.get() not in self.variants:return
-        p=self.variants[self.preset.get()]
-        self.rows.set(str(p.m));self.cols.set(str(p.n))
+        key=self.preset.get()
+        if not self.editing and self.selected!=key:
+            self.balance_errors=self.balance_hints=0
+            self.update_balance_stats()
+        self.selected=key
+        p=self.variants[key]
         self.edit_problem(p)
+        if self.editing:
+            self.rows.set(str(p.m-int(p.dummy_row)))
+            self.cols.set(str(p.n-int(p.dummy_col)))
+            self.name_entry.delete(0,'end')
+            self.name_entry.insert(0,self.names.get(self.selected,self.selected))
+            self.delete_button.configure(state='normal' if self.selected in self.sources else 'disabled')
         self.setup_note.configure(text='')
 
-    def open_variant(self):
-        path=filedialog.askopenfilename(parent=self.root,title='Загрузить вариант',
-                                       initialdir=str(self.variants_dir),filetypes=[('Вариант JSON','*.json')])
-        if not path:return
-        try:name,p=read_variant(path)
-        except ValueError as error:
-            self.setup_error(str(error));return
-        name=append_variant(self.variants,name,p)
-        self.preset.configure(values=list(self.variants));self.preset.set(name)
+    def use_presets(self):
+        self.variants=dict(PRESETS)
+        self.sources={}
+        self.names={}
+        self.selected=None
+        self._setup()
+
+    def select_file(self,path,name,problem):
+        path=Path(path).resolve()
+        for key in list(self.sources):
+            if self.sources[key]==path:
+                del self.sources[key],self.variants[key]
+                self.names.pop(key,None)
+        self.selected=append_variant(self.variants,name,problem)
+        self.sources[self.selected]=path
+        self.names[self.selected]=name
+        self.preset.configure(values=list(self.variants))
+        self.preset.set(self.selected)
         self.load_preset()
+
+    def open_variant(self):
+        path=filedialog.askopenfilename(parent=self.root,title='Открыть вариант',
+                                       initialdir=str(self.variants_dir),filetypes=[('Вариант JSON','*.json')])
+        if path:
+            try:self.select_file(path,*read_variant(path))
+            except ValueError as error:self.setup_error(str(error))
 
     def open_variants(self):
-        directory=filedialog.askdirectory(parent=self.root,title='Загрузить все варианты из папки',
+        directory=filedialog.askdirectory(parent=self.root,title='Папка вариантов',
                                           initialdir=str(self.variants_dir),mustexist=True)
         if not directory:return
-        try:variants=load_variants(directory)
+        try:variants,sources,names=load_catalogue(directory)
         except ValueError as error:
             self.setup_error(str(error));return
-        self.variants=variants
+        self.variants,self.sources,self.names=variants,sources,names
         self.variants_dir=Path(directory)
-        self.preset.configure(values=list(self.variants));self.preset.current(0)
-        self.load_preset()
+        self.selected=None
+        self.show_conditions(self.editing)
+
+    def save_current(self):
+        self.save_to(self.sources.get(self.selected))
 
     def export_variant(self):
-        try:p=self.read_problem()
-        except ValueError:
-            self.setup_error('Ошибка исходных данных.');return
-        path=filedialog.asksaveasfilename(parent=self.root,title='Сохранить вариант',
-                                         initialdir=str(self.variants_dir),defaultextension='.json',
-                                         filetypes=[('Вариант JSON','*.json')])
-        if not path:return
+        self.save_to(None)
+
+    def save_to(self,path):
         try:
-            save_variant(path,p,name=Path(path).stem)
-            self.setup_note.configure(text='')
-        except (OSError,ValueError) as error:self.setup_error(str(error))
+            problem=self.read_problem()
+            name=self.name_entry.get().strip()
+            if not name:raise ValueError('Введите название варианта.')
+            if path is None:
+                path=filedialog.asksaveasfilename(parent=self.root,title='Сохранить вариант',
+                    initialdir=str(self.variants_dir),defaultextension='.json',filetypes=[('Вариант JSON','*.json')])
+                if not path:return
+            path=save_variant(path,problem,name)
+            self.select_file(path,name,problem)
+            self.setup_note.configure(text=f'Сохранено: {path.name}',fg=GREEN)
+        except (ValueError,OSError) as error:self.setup_error(str(error))
+
+    def delete_variant(self):
+        path=self.sources.get(self.selected)
+        if path is None or not messagebox.askyesno('Удалить вариант',f'Удалить файл {path}?',parent=self.root):return
+        try:path.unlink()
+        except OSError as error:
+            self.setup_error(str(error));return
+        del self.sources[self.selected],self.variants[self.selected]
+        self.names.pop(self.selected,None)
+        self.selected=None
+        self.show_editor()
 
     def create_empty(self):
         try:
             m,n=int(self.rows.get()),int(self.cols.get())
             if not(1<=m<=30 and 1<=n<=30):raise ValueError()
+            self.selected=None
+            self.preset.set('')
+            self.delete_button.configure(state='disabled')
+            self.name_entry.delete(0,'end')
             self.edit_problem(Problem(tuple((0,)*n for _ in range(m)),(0,)*m,(0,)*n))
             self.setup_note.configure(text='')
         except ValueError:self.setup_note.configure(text='Размерность: целые числа от 1 до 30.',fg='#b33c41')
@@ -423,6 +555,12 @@ class App:
     def edit_problem(self,p):
         for widget in self.editor.inner.winfo_children():widget.destroy()
         self.edit_shape=p.m,p.n;self.edit_source=p
+        if self.editing:
+            for field,value in ((self.description_entry,p.description),(self.shortage_entry,' '.join(map(str,p.shortage_costs)))):
+                field.delete(0,'end')
+                field.insert(0,value)
+        else:
+            self.description_label.configure(text=p.description or 'Описание к варианту не задано.')
         frame=self.editor.inner
         label(frame,'Тариф cᵢⱼ',size=10,color=MUTED).grid(row=0,column=0,padx=16,pady=15)
         for j in range(p.n):label(frame,f'B{j+1}'+(' · фикт.' if p.dummy_col and j==p.n-1 else ''),bold=True).grid(row=0,column=j+1,pady=15)
@@ -430,6 +568,8 @@ class App:
         self.cost_entries=[];self.supply_entries=[];self.demand_entries=[]
         def entry(value,i,j,vector=False):
             e=ttk.Entry(frame,width=8,justify='center');e.insert(0,str(value));e.grid(row=i,column=j,padx=4,pady=5,ipady=4)
+            dummy_input=(p.dummy_row and i==p.m) or (p.dummy_col and j==p.n)
+            if not self.editing and not dummy_input:e.state(['readonly'])
             return e
         for i in range(p.m):
             label(frame,f'A{i+1}'+(' · фикт.' if p.dummy_row and i==p.m-1 else ''),bold=True).grid(row=i+1,column=0,padx=14)
@@ -445,17 +585,51 @@ class App:
         b=tuple(int(e.get().strip()) for e in self.demand_entries)
         if any(abs(x)>10**12 for x in (*a,*b,*(x for row in costs for x in row))):
             raise ValueError('Максимальное значение в интерфейсе — 1 000 000 000 000.')
-        return Problem(costs,a,b,self.edit_source.dummy_row,self.edit_source.dummy_col)
+        description=self.edit_source.description
+        shortage=self.edit_source.shortage_costs
+        if self.editing:
+            description=self.description_entry.get().strip()
+            shortage=tuple(int(x) for x in self.shortage_entry.get().split())
+        return Problem(costs,a,b,self.edit_source.dummy_row,self.edit_source.dummy_col,description,shortage)
 
     def setup_error(self,error):
         self.setup_note.configure(text='Ошибка исходных данных.' if isinstance(error,Exception) else str(error),fg='#b33c41')
 
+    def update_balance_stats(self):
+        self.balance_stats.configure(text=f'Ошибки / подсказки: {self.balance_errors} / {self.balance_hints}')
+
+    def balance_hint(self):
+        self.balance_hints+=1
+        self.update_balance_stats()
+        p=self.edit_source
+        supply=sum(p.supply[:-1] if p.dummy_row else p.supply)
+        demand=sum(p.demand[:-1] if p.dummy_col else p.demand)
+        if supply>demand:
+            hint=f'Добавьте фиктивный столбец. Его спрос равен {supply} − {demand} = {supply-demand}.'
+        elif demand>supply:
+            hint=f'Добавьте фиктивную строку. Её запас равен {demand} − {supply} = {demand-supply}.'
+            if p.shortage_costs:hint+=' Тарифы по условию: '+', '.join(map(str,p.shortage_costs))+'.'
+        else:
+            hint=f'Запас и спрос равны {supply}. Можно приступать к решению.'
+        self.setup_note.configure(text=hint,fg=BLUE)
+
+    def balance_error(self,message):
+        self.balance_errors+=1
+        self.update_balance_stats()
+        self.setup_error(message)
+
     def check_balance(self):
         try:
             p=self.read_problem()
-            self.validate_editor(p)
-            self.setup_note.configure(text='Баланс соблюдён.',fg=GREEN)
-        except ValueError:self.setup_error('Ошибка баланса или исходных данных.')
+        except ValueError:
+            self.balance_error('Ошибка исходных данных.');return
+        totals=f'Производство: {sum(p.supply)}. Потребление: {sum(p.demand)}.'
+        try:self.validate_editor(p)
+        except ValueError:
+            if p.dummy_row or p.dummy_col:self.balance_error(f'{totals} Проверьте баланс и исходные данные.')
+            else:self.setup_note.configure(text=f'{totals} Баланс не соблюдён.',fg=INK)
+            return
+        self.setup_note.configure(text=f'{totals} Баланс соблюдён.',fg=GREEN)
 
     def add_dummy(self,side='col'):
         try:
@@ -464,13 +638,15 @@ class App:
                 raise ValueError('Фиктивная вершина уже добавлена. Исправьте её объём и тарифы.')
             if side=='col':
                 if p.n>=31:raise ValueError('Размерность превышена.')
-                p=Problem(tuple(row+(0,) for row in p.costs),p.supply,p.demand+(0,),dummy_col=True)
+                p=Problem(tuple(row+(0,) for row in p.costs),p.supply,p.demand+(0,),dummy_col=True,description=p.description,shortage_costs=p.shortage_costs)
             else:
                 if p.m>=31:raise ValueError('Размерность превышена.')
-                p=Problem(p.costs+((0,)*p.n,),p.supply+(0,),p.demand,dummy_row=True)
+                p=Problem(p.costs+((0,)*p.n,),p.supply+(0,),p.demand,dummy_row=True,description=p.description,shortage_costs=p.shortage_costs)
             self.edit_problem(p)
             target=self.demand_entries[-1] if side=='col' else self.supply_entries[-1]
-            target.delete(0,'end');target.focus_set()
+            tariffs=[row[-1] for row in self.cost_entries] if side=='col' else self.cost_entries[-1]
+            for field in [target,*tariffs]:field.delete(0,'end')
+            target.focus_set()
             self.setup_note.configure(text='')
         except ValueError as error:self.setup_error(error)
 
@@ -482,8 +658,10 @@ class App:
             p=self.read_problem()
             self.validate_editor(p)
             self.lesson=Lesson(p)
-        except ValueError as error:
-            self.setup_error(error);return
+            self.lesson.errors=self.balance_errors
+            self.lesson.hints=self.balance_hints
+        except ValueError:
+            self.balance_error('Ошибка исходных данных.');return
         self.feedback='Условия приняты. Баланс проверен.'
         self.feedback_ok=True
         self.show_lesson()
@@ -505,9 +683,13 @@ class App:
         self.notebook.add(gridtab,text='Рабочая таблица');self.notebook.add(originaltab,text='Исходные данные');self.notebook.add(historytab,text='Журнал')
         self.matrix=Matrix(gridtab,self.select);self.matrix.pack(fill='both',expand=True,padx=12,pady=12)
         self.original_matrix=Matrix(originaltab,lambda cell:None);self.original_matrix.pack(fill='both',expand=True,padx=12,pady=12)
+        if self.lesson.problem.description:
+            desc=ScrollArea(self.notebook)
+            self.notebook.add(desc,text='Условие')
+            label(desc.inner,self.lesson.problem.description,wraplength=440,justify='left',padx=12,pady=12).pack(anchor='nw')
         self.log=tk.Text(historytab,bg='white',fg=INK,font=(FONT,11),wrap='word',relief='flat',padx=15,pady=15)
-        logbar=ttk.Scrollbar(historytab,command=self.log.yview);self.log.configure(yscrollcommand=logbar.set)
-        logbar.pack(side='right',fill='y');self.log.pack(fill='both',expand=True)
+        self.logbar=ttk.Scrollbar(historytab,command=self.log.yview);self.log.configure(yscrollcommand=self.logbar.set)
+        self.logbar.pack(side='right',fill='y');self.log.pack(fill='both',expand=True)
         question_scroll=ScrollArea(self.workspace)
         question_scroll.grid(row=0,column=1,sticky='nsew')
         question_scroll.grid_propagate(False)
@@ -604,6 +786,7 @@ def main():
         root.update_idletasks()
         app.check_balance()
         app.add_dummy()
+        for row in app.cost_entries:row[-1].insert(0,'0')
         app.demand_entries[-1].insert(0,'90')
         app.start()
         root.update_idletasks()

@@ -53,5 +53,6 @@ jobs:
           path: |
             ktz-practicum/dist/KTZ-Practicum.exe
             ktz-practicum/dist/variants/*.json
+            ktz-practicum/dist/Инструкция преподавателя.docx
           if-no-files-found: error
           retention-days: 30
