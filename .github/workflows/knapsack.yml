@@ -30,7 +30,7 @@ jobs:
 
   build:
     name: Build Knapsack-Practicum.exe
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     needs: tests
     runs-on: windows-latest
     timeout-minutes: 20
@@ -62,5 +62,6 @@ jobs:
         with:
           name: Knapsack-Practicum-windows-x64
           path: knapsack-practicum/dist/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 30

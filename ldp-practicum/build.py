@@ -27,7 +27,10 @@ def main():
     suffix = {'darwin': '.app', 'win32': '.exe'}.get(sys.platform, '')
     variants = dist / (NAME + '.app') / 'Contents' / 'Resources' / 'variants' if sys.platform == 'darwin' else dist / 'variants'
     shutil.copytree(ROOT / 'variants', variants, dirs_exist_ok=True)
-    shutil.copy2(ROOT / 'README.md', dist / 'README.md')
+    if sys.platform == 'win32':
+        shutil.copy2(ROOT / 'docs' / 'Инструкция преподавателя.docx', dist)
+    else:
+        shutil.copy2(ROOT / 'README.md', dist / 'README.md')
     print('Built:', dist / (NAME + suffix))
 
 

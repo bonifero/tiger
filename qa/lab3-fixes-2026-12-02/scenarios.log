@@ -1,2 +1,0 @@
-PASS: optimal but inconsistent x rejected; corrected policy accepted.
-PASS: changed JSON applied through dropdown without restart; invalid JSON preserves condition.
