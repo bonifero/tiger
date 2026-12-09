@@ -57,6 +57,8 @@ class StartupTests(TestCase):
                 with self.subTest(zoom=zoom, widget=w):
                     self.assertTrue(w.winfo_ismapped())
                     self.assertGreaterEqual(w.winfo_width() + 2, w.winfo_reqwidth())
+            self.assertTrue(app.plan.winfo_ismapped())
+            self.assertGreaterEqual(app.plan.winfo_height(), 36)
             app.navigate('История')
             app.update()
             self.assertTrue(all(b.winfo_ismapped() for b in app.history.buttons))

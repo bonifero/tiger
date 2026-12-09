@@ -10,7 +10,7 @@ def main():
         raise SystemExit('Windows EXE нужно собирать на Windows. Используйте workflow «Загрузка рюкзака — tests / EXE».')
     root = Path(__file__).resolve().parent
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
-                    '--onefile', '--windowed', '--name', 'Knapsack-Practicum',
+                    '--onefile', '--windowed', '--name', 'Knapsack-Practicum', '--paths', str(root.parent),
                     '--distpath', str(root / 'dist'), '--workpath', str(root / '.build'),
                     str(root / 'app.py')], cwd=root, check=True)
     shutil.copytree(root / 'variants', root / 'dist' / 'variants', dirs_exist_ok=True)
