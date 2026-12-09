@@ -14,8 +14,7 @@ def main():
                     '--distpath', str(root / 'dist'), '--workpath', str(root / '.build'),
                     str(root / 'app.py')], cwd=root, check=True)
     shutil.copytree(root / 'variants', root / 'dist' / 'variants', dirs_exist_ok=True)
-    shutil.copy2(root / 'README.md', root / 'dist' / 'README.md')
-    shutil.copytree(root / 'docs', root / 'dist' / 'docs', dirs_exist_ok=True)
+    shutil.copy2(root / 'docs' / 'Инструкция преподавателя.docx', root / 'dist')
 
 
 if __name__ == '__main__':

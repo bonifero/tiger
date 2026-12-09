@@ -10,7 +10,7 @@
 python app.py
 ```
 
-На Windows достаточно готового `Knapsack-Practicum.exe`: Python и интернет не нужны. EXE собирается в GitHub Actions: **«Загрузка рюкзака — tests / EXE» → Run workflow → Artifacts**. Сборка и проверка EXE также выполняются в PR. Архив содержит README, JSON-варианты и документацию разбора оригинала. Папка `variants` рядом с EXE содержит задачи списка; сохраняйте её вместе с приложением.
+Чтобы скачать сборку для Windows, откройте в GitHub Actions **«Загрузка рюкзака — tests / EXE»**, нажмите **Run workflow** и после сборки скачайте архив из **Artifacts**. Распакуйте его целиком. Рядом с `Knapsack-Practicum.exe` находятся папка `variants/` с заданиями и файл `Инструкция преподавателя.docx`. Для запуска Python и интернет не нужны.
 
 ## Работа
 
@@ -91,7 +91,7 @@ python -m pip install -r ../.github/requirements-build.txt
 python build.py
 ```
 
-`build.py` запускается на Windows и создаёт `dist/Knapsack-Practicum.exe`, `dist/variants/`, `dist/README.md` и `dist/docs/`. GUI-тесты требуют рабочую графическую сессию Tk. Для проверки только вычислений/файлов без GUI: `python -m unittest test_solver test_lesson test_formats test_presets -v`.
+`build.py` запускается на Windows и помещает тот же комплект в папку `dist/`. GUI-тесты требуют рабочую графическую сессию Tk. Для проверки только вычислений/файлов без GUI: `python -m unittest test_solver test_lesson test_formats test_presets -v`.
 
 Проверяются промежуточные таблицы разобранного примера, все варианты, сотни случайных задач против независимого полного перебора, альтернативные оптимумы, незаполненная ёмкость, ошибочные ответы и восстановление y/x, точные дроби, JSON-обмен и работа интерфейса.
 

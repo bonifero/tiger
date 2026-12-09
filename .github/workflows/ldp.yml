@@ -51,5 +51,6 @@ jobs:
         with:
           name: LDP-Practicum-windows-x64
           path: ldp-practicum/dist/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
